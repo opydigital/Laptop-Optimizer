@@ -26,6 +26,10 @@
     Internal switch invoked by Task Scheduler at logon to silently re-apply native tweaks and exit.
 .PARAMETER PriorityLoop
     Internal switch invoked by Task Scheduler to run the background foreground priority loop.
+.PARAMETER Update
+    Updates the installed Program Files copy with the script being run (preserves profile, backups and task).
+.PARAMETER Report
+    Prints and saves a read-only diagnostic report (hardware, install state, task, recent log). No admin required.
 .NOTES
     License: GNU General Public License v3.0 (GPL-3.0)
     Repository: https://github.com/opydigital/Laptop-Optimizer
@@ -43,13 +47,15 @@ param(
     [switch]$UninstallTask,
     [switch]$BootApply,
     [switch]$PriorityLoop,
+    [switch]$Update,
+    [switch]$Report,
     [switch]$Elevated
 )
 
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
-$AppVersion      = '1.0.4'
+$AppVersion      = '1.0.5'
 $InstallDir      = Join-Path $env:ProgramFiles 'Opydigital\LaptopOptimizer'
 $InstalledScript = Join-Path $InstallDir 'LaptopOptimizer.ps1'
 $StateFile       = Join-Path $InstallDir 'install_state.json'
@@ -81,6 +87,7 @@ function Request-Elevation {
     if ($Silent)        { $argList += '-Silent' }
     if ($InstallTask)   { $argList += '-InstallTask' }
     if ($UninstallTask) { $argList += '-UninstallTask' }
+    if ($Update)        { $argList += '-Update' }
 
     try {
         Write-Host "  [*] Requesting Administrator privileges (UAC)..." -ForegroundColor Yellow
@@ -193,7 +200,8 @@ function Install-ToProgramFiles {
 # ---------- Hardware Detection ----------
 function Get-HardwareProfile {
     $ramBytes = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
-    $ramGB = if ($ramBytes) { [math]::Round($ramBytes / 1GB) } else { 8 }
+    # Ceiling: usable RAM is slightly below marketed size (e.g. 15.4 GB on a 16 GB laptop)
+    $ramGB = if ($ramBytes) { [math]::Ceiling($ramBytes / 1GB) } else { 8 }
 
     $sysDrive = $env:SystemDrive.Substring(0, 1)
     $diskNum  = (Get-Partition -DriveLetter $sysDrive | Select-Object -First 1).DiskNumber
@@ -233,6 +241,16 @@ function Get-HardwareProfile {
 function Set-RegValue([string]$Path, [string]$Name, $Value, [string]$Type) {
     if (-not (Test-Path $Path)) { New-Item -Path $Path -Force | Out-Null }
     Set-ItemProperty -Path $Path -Name $Name -Value $Value -Type $Type -Force
+    if (-not $?) { Write-Log "FAIL | Set-RegValue | $Path | $Name=$Value ($Type)" }
+}
+
+function Invoke-CheckedNative([string]$Exe, [string[]]$Arguments, [string]$Context) {
+    $output = & $Exe @Arguments 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        Write-Log "FAIL | $Context | $Exe $($Arguments -join ' ') | ExitCode=$LASTEXITCODE | $($output -join ' ')"
+        return $false
+    }
+    return $true
 }
 
 function Ensure-RestorePoint {
@@ -248,21 +266,28 @@ function Ensure-RestorePoint {
 
     try {
         $rpInterval = (Get-ItemProperty -Path $srKey -Name 'RPSessionInterval' -ErrorAction SilentlyContinue).RPSessionInterval
-        $hasShadow  = @(Get-CimInstance -ClassName Win32_ShadowStorage -ErrorAction SilentlyContinue).Count -gt 0
-        $isDisabled = ($rpInterval -eq 0) -or ($null -eq $rpInterval) -or (-not $hasShadow)
+        # An empty Win32_ShadowStorage only means no association exists yet, not that Restore is disabled
+        $sysVolume = (Get-CimInstance Win32_Volume -Filter "DriveLetter='$drive'" -ErrorAction SilentlyContinue).DeviceID
+        $hasShadow = @(Get-CimInstance -ClassName Win32_ShadowStorage -ErrorAction SilentlyContinue |
+            Where-Object { $sysVolume -and $_.Volume -eq $sysVolume }).Count -gt 0
 
-        if ($isDisabled) {
-            Write-Host "  [*] System Restore is disabled. Enabling on $drive\ with 10% quota..." -ForegroundColor Yellow
+        if (($rpInterval -eq 0) -or ($null -eq $rpInterval)) {
+            Write-Host "  [*] System Restore appears disabled. Enabling on $drive\..." -ForegroundColor Yellow
             Enable-ComputerRestore -Drive "$drive\" -ErrorAction Stop
+        }
 
-            & vssadmin.exe resize shadowstorage /for=$drive /on=$drive /maxsize=10% 2>&1 | Out-Null
+        if (-not $hasShadow) {
+            # Only ADD a quota when none exists; never resize, as shrinking could discard existing restore points
+            & vssadmin.exe add shadowstorage /for=$drive /on=$drive /maxsize=10% 2>&1 | Out-Null
             if ($LASTEXITCODE -ne 0) {
-                & vssadmin.exe add shadowstorage /for=$drive /on=$drive /maxsize=10% 2>&1 | Out-Null
+                $recheck = @(Get-CimInstance -ClassName Win32_ShadowStorage -ErrorAction SilentlyContinue).Count
+                if ($recheck -eq 0) {
+                    throw "Failed to reserve shadow storage quota for System Restore."
+                }
             }
-            if ($LASTEXITCODE -ne 0) {
-                throw "Failed to reserve 10% shadow storage quota for System Restore."
-            }
-            Write-Host "  [OK] System Restore enabled (quota: 10%)" -ForegroundColor Green
+            Write-Host "  [OK] Shadow storage quota reserved (10%)" -ForegroundColor Green
+        } else {
+            Write-Host "  [OK] Existing shadow storage quota preserved (no resize)." -ForegroundColor Green
         }
 
         $beforeSeq = 0
@@ -351,12 +376,53 @@ function Backup-OriginalState {
             & reg.exe export $exports[$file] $dest /y 2>&1 | Out-Null
         }
     }
+
+    # Value-level snapshot of settings without a .reg backup (captured once, before any tweak)
+    $origFile = Join-Path $BackupDir 'original_values.json'
+    if (-not (Test-Path $origFile)) {
+        $copilotKey = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\Microsoft.Copilot_8wekyb3d8bbwe\CopilotAutoStart'
+        $orig = [ordered]@{
+            SvcHostSplitThresholdInKB = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name 'SvcHostSplitThresholdInKB' -ErrorAction SilentlyContinue).SvcHostSplitThresholdInKB
+            LocationConsent           = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location' -Name 'Value' -ErrorAction SilentlyContinue).Value
+            MapsAutoUpdate            = (Get-ItemProperty 'HKLM:\SYSTEM\Maps' -Name 'AutoUpdateEnabled' -ErrorAction SilentlyContinue).AutoUpdateEnabled
+            CopilotAutoStartState     = (Get-ItemProperty $copilotKey -Name 'State' -ErrorAction SilentlyContinue).State
+            Ethernet                  = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue |
+                Where-Object { $_.MediaType -match '802\.3' -and $_.Name -notmatch 'Wi-Fi|Wireless|Bluetooth' } |
+                ForEach-Object {
+                    @{
+                        Name          = $_.Name
+                        EEE           = (Get-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword '*EEE' -ErrorAction SilentlyContinue).RegistryValue
+                        GreenEthernet = (Get-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword 'EnableGreenEthernet' -ErrorAction SilentlyContinue).RegistryValue
+                    }
+                })
+        }
+        $orig | ConvertTo-Json -Depth 4 | Set-Content -Path $origFile -Encoding UTF8
+    }
+
+    # Export the active power plan (GUID + settings) so -Revert can restore it exactly
+    $planFile     = Join-Path $BackupDir 'power_plan.pow'
+    $planGuidFile = Join-Path $BackupDir 'power_plan.guid'
+    if (-not (Test-Path $planFile)) {
+        $active = & powercfg.exe /getactivescheme 2>&1
+        if ("$active" -match '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})') {
+            $guid = $Matches[1]
+            & powercfg.exe /export $planFile $guid 2>&1 | Out-Null
+            if (Test-Path $planFile) { $guid | Set-Content -Path $planGuidFile -Encoding UTF8 }
+        }
+    }
 }
 
 function Invoke-Revert {
     Write-Section "REVERTING SYSTEM CHANGES"
     # Remove the logon task first, otherwise -BootApply would re-apply every tweak at next logon
     Remove-OptimizerTasks
+
+    $orig = $null
+    $origFile = Join-Path $BackupDir 'original_values.json'
+    if (Test-Path $origFile) {
+        try { $orig = Get-Content -Path $origFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch {}
+    }
+
     if (Test-Path $BackupDir) {
         Get-ChildItem -Path $BackupDir -Filter '*.reg' | ForEach-Object {
             & reg.exe import $_.FullName 2>&1 | Out-Null
@@ -417,14 +483,21 @@ function Invoke-Revert {
     & reg.exe delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Search" /v BingSearchEnabled /f 2>&1 | Out-Null
     & reg.exe delete "HKCU\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}" /f 2>&1 | Out-Null
     & reg.exe delete "HKCU\Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}" /f 2>&1 | Out-Null
-    Set-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location' 'Value' 'Allow' 'String'
-    Set-RegValue 'HKLM:\SYSTEM\Maps' 'AutoUpdateEnabled' 1 'DWord'
+    $locVal = if ($orig -and $orig.LocationConsent) { $orig.LocationConsent } else { 'Allow' }
+    Set-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location' 'Value' $locVal 'String'
+    $mapsVal = if ($orig -and $null -ne $orig.MapsAutoUpdate) { $orig.MapsAutoUpdate } else { 1 }
+    Set-RegValue 'HKLM:\SYSTEM\Maps' 'AutoUpdateEnabled' $mapsVal 'DWord'
     & reg.exe delete "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager" /v DisableWpbtExecution /f 2>&1 | Out-Null
     & reg.exe delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\Device Metadata" /v PreventDeviceMetadataFromNetwork /f 2>&1 | Out-Null
     & reg.exe delete "HKLM\SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9" /v DCSettingIndex /f 2>&1 | Out-Null
     & reg.exe delete "HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags\AllFolders\Shell" /v FolderType /f 2>&1 | Out-Null
-    & reg.exe add "HKLM\SYSTEM\CurrentControlSet\Control" /v SvcHostSplitThresholdInKB /t REG_DWORD /d 3670016 /f 2>&1 | Out-Null
-    Set-RegValue 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\Microsoft.Copilot_8wekyb3d8bbwe\CopilotAutoStart' 'State' 2 'DWord'
+    if ($orig -and $null -ne $orig.SvcHostSplitThresholdInKB) {
+        & reg.exe add "HKLM\SYSTEM\CurrentControlSet\Control" /v SvcHostSplitThresholdInKB /t REG_DWORD /d $orig.SvcHostSplitThresholdInKB /f 2>&1 | Out-Null
+    } else {
+        & reg.exe delete "HKLM\SYSTEM\CurrentControlSet\Control" /v SvcHostSplitThresholdInKB /f 2>&1 | Out-Null
+    }
+    $copilotState = if ($orig -and $null -ne $orig.CopilotAutoStartState) { $orig.CopilotAutoStartState } else { 2 }
+    Set-RegValue 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\Microsoft.Copilot_8wekyb3d8bbwe\CopilotAutoStart' 'State' $copilotState 'DWord'
 
     # Re-enable Windows telemetry/maintenance scheduled tasks
     $telemetryTasks = @(
@@ -443,17 +516,38 @@ function Invoke-Revert {
     & fsutil.exe behavior set disablelastaccess 2 2>&1 | Out-Null
     & fsutil.exe behavior set disable8dot3 2 2>&1 | Out-Null
     & fsutil.exe behavior set memoryusage 1 2>&1 | Out-Null
-    & powercfg.exe /setdcvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX 100 2>&1 | Out-Null
-    & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 1 2>&1 | Out-Null
-    & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_USB USBSELECTIVESUSPEND 1 2>&1 | Out-Null
-    & powercfg.exe /setactive SCHEME_CURRENT 2>&1 | Out-Null
 
-    Get-NetAdapter -Physical -ErrorAction SilentlyContinue |
-        Where-Object { $_.MediaType -match '802\.3' -and $_.Name -notmatch 'Wi-Fi|Wireless|Bluetooth' } |
-        ForEach-Object {
-            Set-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword '*EEE' -RegistryValue 1 -ErrorAction SilentlyContinue
-            Set-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword 'EnableGreenEthernet' -RegistryValue 1 -ErrorAction SilentlyContinue
+    # Restore the exact original power plan when backed up; otherwise fall back to safe defaults
+    $planFile     = Join-Path $BackupDir 'power_plan.pow'
+    $planGuidFile = Join-Path $BackupDir 'power_plan.guid'
+    if ((Test-Path $planFile) -and (Test-Path $planGuidFile)) {
+        $planGuid = (Get-Content -Path $planGuidFile -Raw).Trim()
+        & powercfg.exe /import $planFile $planGuid 2>&1 | Out-Null
+        & powercfg.exe /setactive $planGuid 2>&1 | Out-Null
+    } else {
+        & powercfg.exe /setdcvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX 100 2>&1 | Out-Null
+        & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 1 2>&1 | Out-Null
+        & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_USB USBSELECTIVESUSPEND 1 2>&1 | Out-Null
+        & powercfg.exe /setactive SCHEME_CURRENT 2>&1 | Out-Null
+    }
+
+    if ($orig -and $orig.Ethernet) {
+        foreach ($nic in @($orig.Ethernet)) {
+            if ($null -ne $nic.EEE) {
+                Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword '*EEE' -RegistryValue $nic.EEE -ErrorAction SilentlyContinue
+            }
+            if ($null -ne $nic.GreenEthernet) {
+                Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword 'EnableGreenEthernet' -RegistryValue $nic.GreenEthernet -ErrorAction SilentlyContinue
+            }
         }
+    } else {
+        Get-NetAdapter -Physical -ErrorAction SilentlyContinue |
+            Where-Object { $_.MediaType -match '802\.3' -and $_.Name -notmatch 'Wi-Fi|Wireless|Bluetooth' } |
+            ForEach-Object {
+                Set-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword '*EEE' -RegistryValue 1 -ErrorAction SilentlyContinue
+                Set-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword 'EnableGreenEthernet' -RegistryValue 1 -ErrorAction SilentlyContinue
+            }
+    }
 
     if (Test-Path $RestoreMarker) { Remove-Item -Path $RestoreMarker -Force -ErrorAction SilentlyContinue }
     Write-Host "  [OK] System settings reverted." -ForegroundColor Green
@@ -469,10 +563,10 @@ function Apply-NativeTweaks($Hw, [switch]$Quiet) {
     Set-RegValue 'HKCU:\Control Panel\Desktop' 'HungAppTimeout' '4000' 'String'
     Set-RegValue 'HKCU:\Control Panel\Desktop' 'WaitToKillAppTimeout' '5000' 'String'
     Set-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control' 'WaitToKillServiceTimeout' '3000' 'String'
-    & fsutil.exe behavior set disablelastaccess 1 2>&1 | Out-Null
-    & fsutil.exe behavior set disable8dot3 1 2>&1 | Out-Null
+    [void](Invoke-CheckedNative 'fsutil.exe' @('behavior','set','disablelastaccess','1') 'NTFS disablelastaccess')
+    [void](Invoke-CheckedNative 'fsutil.exe' @('behavior','set','disable8dot3','1') 'NTFS disable8dot3')
     if ($Hw.RAM -ge 8) {
-        & fsutil.exe behavior set memoryusage 2 2>&1 | Out-Null
+        [void](Invoke-CheckedNative 'fsutil.exe' @('behavior','set','memoryusage','2') 'NTFS memoryusage')
     }
 
     Set-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy' 'LetAppsRunInBackground' 2 'DWord'
@@ -480,11 +574,11 @@ function Apply-NativeTweaks($Hw, [switch]$Quiet) {
     Set-RegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager' 'SilentInstalledAppsEnabled' 0 'DWord'
     Set-RegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager' 'SystemPaneSuggestionsEnabled' 0 'DWord'
 
-    & sc.exe config DiagTrack start= disabled 2>&1 | Out-Null
+    [void](Invoke-CheckedNative 'sc.exe' @('config','DiagTrack','start=','disabled') 'Service DiagTrack')
     & sc.exe stop DiagTrack 2>&1 | Out-Null
 
     # WinUtil laptop-safe base tweaks: svchost consolidation, WPBT, Device Metadata, Explorer, Edge/Copilot background
-    & reg.exe add "HKLM\SYSTEM\CurrentControlSet\Control" /v SvcHostSplitThresholdInKB /t REG_DWORD /d 0x04000000 /f 2>&1 | Out-Null
+    [void](Invoke-CheckedNative 'reg.exe' @('add','HKLM\SYSTEM\CurrentControlSet\Control','/v','SvcHostSplitThresholdInKB','/t','REG_DWORD','/d','0x04000000','/f') 'SvcHostSplitThreshold')
     Set-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' 'DisableWpbtExecution' 1 'DWord'
     Set-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Device Metadata' 'PreventDeviceMetadataFromNetwork' 1 'DWord'
     Set-RegValue 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags\AllFolders\Shell' 'FolderType' 'NotSpecified' 'String'
@@ -499,7 +593,7 @@ function Apply-NativeTweaks($Hw, [switch]$Quiet) {
     # Set safe idle services to Manual (reduces active background threads without breaking features)
     foreach ($svc in @('MapsBroker','RetailDemo','Fax','WalletService','DPS','PcaSvc','TrkWks','StiSvc','BITS','DusmSvc')) {
         if (Get-Service -Name $svc -ErrorAction SilentlyContinue) {
-            & sc.exe config $svc start= demand 2>&1 | Out-Null
+            [void](Invoke-CheckedNative 'sc.exe' @('config',$svc,'start=','demand') "Service $svc")
             & sc.exe stop $svc 2>&1 | Out-Null
         }
     }
@@ -538,22 +632,22 @@ function Apply-NativeTweaks($Hw, [switch]$Quiet) {
     }
 
     if ($Hw.SSDOpt) {
-        & sc.exe config SysMain start= disabled 2>&1 | Out-Null
+        [void](Invoke-CheckedNative 'sc.exe' @('config','SysMain','start=','disabled') 'Service SysMain')
         & sc.exe stop SysMain 2>&1 | Out-Null
         Set-RegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize' 'StartupDelayInMSec' 0 'DWord'
         if (-not $Quiet) { Write-Host "  [OK] SysMain disabled and zero startup delay applied (SSD)" -ForegroundColor Green }
     }
 
     if ($Hw.IDX) {
-        & sc.exe config WSearch start= demand 2>&1 | Out-Null
+        [void](Invoke-CheckedNative 'sc.exe' @('config','WSearch','start=','demand') 'Service WSearch')
         & sc.exe stop WSearch 2>&1 | Out-Null
         if (-not $Quiet) { Write-Host "  [OK] Windows Search set to on-demand (RAM <= 4 GB)" -ForegroundColor Green }
     }
 
     if ($Hw.TurboDC) {
-        & powercfg.exe /setactive SCHEME_BALANCED 2>&1 | Out-Null
-        & powercfg.exe /setdcvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX 99 2>&1 | Out-Null
-        & powercfg.exe /setactive SCHEME_CURRENT 2>&1 | Out-Null
+        [void](Invoke-CheckedNative 'powercfg.exe' @('/setactive','SCHEME_BALANCED') 'Power plan Balanced')
+        [void](Invoke-CheckedNative 'powercfg.exe' @('/setdcvalueindex','SCHEME_CURRENT','SUB_PROCESSOR','PROCTHROTTLEMAX','99') 'Turbo DC limit')
+        [void](Invoke-CheckedNative 'powercfg.exe' @('/setactive','SCHEME_CURRENT') 'Power plan re-activate')
         # Fix S0 Modern Standby battery drain (disable network connectivity on battery sleep)
         Set-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9' 'DCSettingIndex' 0 'DWord'
         if (-not $Quiet) { Write-Host "  [OK] Laptop battery tweaks applied (Turbo DC limit, S0 Standby fix)" -ForegroundColor Green }
@@ -639,7 +733,7 @@ function Apply-GamingTweaks($Hw, [switch]$Quiet) {
     Set-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Scan' 'AvgCPULoadFactor' 15 'DWord'
 
     # MMCSS multimedia/gaming scheduler & network throttling
-    & reg.exe add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile" /v NetworkThrottlingIndex /t REG_DWORD /d 0xffffffff /f 2>&1 | Out-Null
+    [void](Invoke-CheckedNative 'reg.exe' @('add','HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile','/v','NetworkThrottlingIndex','/t','REG_DWORD','/d','0xffffffff','/f') 'NetworkThrottlingIndex')
     Set-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' 'SystemResponsiveness' 10 'DWord'
 
     $gamesKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games'
@@ -665,14 +759,14 @@ function Apply-GamingTweaks($Hw, [switch]$Quiet) {
         }
 
     # Set Windows Search to on-demand in Gaming mode to prevent indexing spikes during gameplay
-    & sc.exe config WSearch start= demand 2>&1 | Out-Null
+    [void](Invoke-CheckedNative 'sc.exe' @('config','WSearch','start=','demand') 'Service WSearch (Gaming)')
     & sc.exe stop WSearch 2>&1 | Out-Null
 
     # AC (plugged-in) power tuning: full Turbo Boost, PCIe ASPM off, USB Selective Suspend off
-    & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX 100 2>&1 | Out-Null
-    & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 0 2>&1 | Out-Null
-    & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_USB USBSELECTIVESUSPEND 0 2>&1 | Out-Null
-    & powercfg.exe /setactive SCHEME_CURRENT 2>&1 | Out-Null
+    [void](Invoke-CheckedNative 'powercfg.exe' @('/setacvalueindex','SCHEME_CURRENT','SUB_PROCESSOR','PROCTHROTTLEMAX','100') 'AC full Turbo')
+    [void](Invoke-CheckedNative 'powercfg.exe' @('/setacvalueindex','SCHEME_CURRENT','SUB_PCIEXPRESS','ASPM','0') 'AC PCIe ASPM off')
+    [void](Invoke-CheckedNative 'powercfg.exe' @('/setacvalueindex','SCHEME_CURRENT','SUB_USB','USBSELECTIVESUSPEND','0') 'AC USB Selective Suspend off')
+    [void](Invoke-CheckedNative 'powercfg.exe' @('/setactive','SCHEME_CURRENT') 'Power plan re-activate (Gaming)')
 
     if (-not $Quiet) {
         Write-Host "  [OK] Gaming Laptop optimizations applied (HAGS, GameBar/DVR, Defender cap, MMCSS, Ethernet EEE, AC PCIe/USB)" -ForegroundColor Green
@@ -973,7 +1067,7 @@ function Get-ExcludedProcesses {
         # Windows system processes
         'Idle','System','csrss','dwm','explorer','lsass','services','wininit',
         'svchost','smss','audiodg','MsMpEng','Taskmgr','SearchHost',
-        'StartMenuExperienceHost','ShellExperienceHost',
+        'StartMenuExperienceHost','ShellExperienceHost','ApplicationFrameHost',
         # Common anti-cheat processes
         'vgc','vgtray','EasyAntiCheat','EasyAntiCheat_EOS','BEService','BEDaisy','FACEIT','xhunter1'
     )
@@ -1039,8 +1133,10 @@ function Invoke-Uninstall {
             [StringComparison]::OrdinalIgnoreCase
         )
         if ($runningFromInstallDir) {
-            Start-Process -FilePath 'cmd.exe' -ArgumentList "/c timeout /t 2 /nobreak >nul & rd /s /q `"$InstallDir`"" -WindowStyle Hidden
-            Write-Host "  [OK] Scheduled removal of $InstallDir on exit." -ForegroundColor Green
+            # Retry up to 15s: the running script may still hold a lock on files in the install dir
+            $rdCmd = "/c for /L %i in (1,1,15) do @(rd /s /q `"$InstallDir`" 2>nul & if not exist `"$InstallDir`" exit /b 0 & timeout /t 1 /nobreak >nul)"
+            Start-Process -FilePath 'cmd.exe' -ArgumentList $rdCmd -WindowStyle Hidden
+            Write-Host "  [OK] Scheduled removal of $InstallDir on exit (with retry)." -ForegroundColor Green
         } else {
             Remove-Item -Path $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
             Write-Host "  [OK] Removed installation directory: $InstallDir" -ForegroundColor Green
@@ -1048,6 +1144,57 @@ function Invoke-Uninstall {
     }
 
     Write-Host "`n  Uninstall completed. Restart Windows to finish restoring all settings." -ForegroundColor Cyan
+}
+
+function Invoke-Update {
+    Write-Section "UPDATING INSTALLED COPY"
+    if (-not (Test-Path $InstalledScript)) {
+        Write-Host "  [!] No installed copy found. Run the optimizer first (menu [1]/[2] or -Silent)." -ForegroundColor Yellow
+        return $false
+    }
+    $srcHash = (Get-FileHash -Path $PSCommandPath -Algorithm SHA256).Hash
+    $dstHash = (Get-FileHash -Path $InstalledScript -Algorithm SHA256).Hash
+    if ($srcHash -eq $dstHash) {
+        Write-Host "  [OK] Installed copy is already up to date (v$AppVersion)." -ForegroundColor Green
+        return $true
+    }
+    $state = Get-InstallState
+    Install-ToProgramFiles
+    $profileName = if ($state.Profile -and $state.Profile -ne 'Unknown') { $state.Profile } else { 'Unknown' }
+    Save-InstallState -ProfileName $profileName
+    Write-Log "UPDATE | Version=$AppVersion | Profile=$profileName | Hash=$srcHash"
+    Write-Host "  [OK] Installed copy updated to v$AppVersion (profile preserved: $profileName)." -ForegroundColor Green
+    Write-Host "  [*] The new code takes effect at the next logon (scheduled task)." -ForegroundColor Cyan
+    return $true
+}
+
+function Invoke-Report {
+    Write-Section "DIAGNOSTIC REPORT"
+    $hw = Get-HardwareProfile
+    $state = Get-InstallState
+    $lines = @(
+        'Opydigital Laptop Optimizer - Diagnostic Report',
+        "Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')",
+        "ScriptVersion: $AppVersion | Path: $PSCommandPath",
+        "RAM: $($hw.RAM) GB | Disk: $($hw.Disk) | dGPU: $($hw.DedicatedGPU) | Portable: $($hw.IsPortable) | Build: $($hw.Build)",
+        "Installed: $($state.IsInstalled) | Version: $($state.Version) | Profile: $($state.Profile) | InstalledAt: $($state.InstalledAt)",
+        "RestoreMarker: $(Test-Path $RestoreMarker) | BackupDir: $(Test-Path $BackupDir)"
+    )
+    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($task) {
+        $lines += "Task: $($task.TaskName) | State: $($task.State) | Action: $($task.Actions[0].Execute) $($task.Actions[0].Arguments)"
+    } else {
+        $lines += 'Task: not registered'
+    }
+    if (Test-Path $LogFile) {
+        $lines += '--- Last 30 log lines ---'
+        $lines += @(Get-Content -Path $LogFile -Tail 30 -ErrorAction SilentlyContinue)
+    }
+    $lines | ForEach-Object { Write-Host "  $_" }
+    $reportPath = Join-Path $env:TEMP "LaptopOptimizer_report_$(Get-Date -Format 'yyyyMMdd_HHmmss').txt"
+    $lines | Set-Content -Path $reportPath -Encoding UTF8
+    Write-Host ""
+    Write-Host "  [OK] Report saved to: $reportPath" -ForegroundColor Green
 }
 
 function Start-PriorityLoop {
@@ -1069,6 +1216,7 @@ public class Win32Focus {
         'xhunter1','HoYoKProtect'
     )
     $lastPid = 0
+    $uwpCache = @{}
 
     while ($true) {
         # Auto-pause when a D3D fullscreen app/game or active kernel anti-cheat is detected
@@ -1096,31 +1244,56 @@ public class Win32Focus {
             [void][Win32Focus]::GetWindowThreadProcessId($hwnd, [ref]$fgPid)
 
             if ($fgPid -gt 4 -and $fgPid -ne $lastPid) {
-                if ($lastPid -gt 4) {
-                    try {
-                        $prevProc = Get-Process -Id $lastPid -ErrorAction SilentlyContinue
-                        if ($prevProc -and $prevProc.PriorityClass -eq 'AboveNormal') {
-                            $prevProc.PriorityClass = 'Normal'
-                        }
-                    } catch {}
-                }
-
+                # UWP foreground apps belong to ApplicationFrameHost; boost the real child process instead
+                $targetPid = $fgPid
                 try {
-                    $currProc = Get-Process -Id $fgPid -ErrorAction SilentlyContinue
-                    if ($currProc -and ($protected -notcontains $currProc.ProcessName) -and $currProc.PriorityClass -eq 'Normal') {
-                        $currProc.PriorityClass = 'AboveNormal'
-                        $lastPid = $fgPid
-                    } else {
+                    $fgProc = Get-Process -Id $fgPid -ErrorAction Stop
+                    if ($fgProc.ProcessName -eq 'ApplicationFrameHost') {
+                        $cached = $uwpCache[$fgPid]
+                        if ($cached -and (Get-Process -Id $cached -ErrorAction SilentlyContinue)) {
+                            $targetPid = $cached
+                        } else {
+                            $child = Get-CimInstance Win32_Process -Filter "ParentProcessId=$fgPid" -ErrorAction SilentlyContinue |
+                                Where-Object { $_.Name -ne 'ApplicationFrameHost.exe' } |
+                                Select-Object -First 1
+                            if ($child) {
+                                $targetPid = [uint32]$child.ProcessId
+                                $uwpCache[$fgPid] = $targetPid
+                            }
+                        }
+                    }
+                } catch {}
+
+                if ($targetPid -ne $lastPid) {
+                    if ($lastPid -gt 4) {
+                        try {
+                            $prevProc = Get-Process -Id $lastPid -ErrorAction SilentlyContinue
+                            if ($prevProc -and $prevProc.PriorityClass -eq 'AboveNormal') {
+                                $prevProc.PriorityClass = 'Normal'
+                            }
+                        } catch {}
+                    }
+
+                    try {
+                        $currProc = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
+                        if ($currProc -and ($protected -notcontains $currProc.ProcessName) -and $currProc.PriorityClass -eq 'Normal') {
+                            $currProc.PriorityClass = 'AboveNormal'
+                            $lastPid = $targetPid
+                        } else {
+                            $lastPid = 0
+                        }
+                    } catch {
                         $lastPid = 0
                     }
-                } catch {
-                    $lastPid = 0
                 }
             }
         }
         Start-Sleep -Seconds 2
     }
 }
+
+# Allow dot-sourcing from tests without triggering any entry point
+if ($MyInvocation.InvocationName -eq '.') { return }
 
 # ---------- Headless Boot / Logon Entry Point ----------
 if ($BootApply -or $PriorityLoop) {
@@ -1146,11 +1319,13 @@ if ($BootApply -or $PriorityLoop) {
 # ---------- Interactive / CLI Entry Point ----------
 Write-Banner
 
-if (-not $DryRun -and -not (Test-IsAdmin)) {
+if (-not $DryRun -and -not $Report -and -not (Test-IsAdmin)) {
     Request-Elevation
 }
 
 if ($CleanRam)      { Invoke-RamCleanup;    if ($Elevated -and -not $Silent) { Read-Host "`nPress Enter to exit" }; exit 0 }
+if ($Update)        { Invoke-Update;        if ($Elevated -and -not $Silent) { Read-Host "`nPress Enter to exit" }; exit 0 }
+if ($Report)        { Invoke-Report;        exit 0 }
 if ($Debloat)       { Invoke-DebloatWizard; if ($Elevated -and -not $Silent) { Read-Host "`nPress Enter to exit" }; exit 0 }
 if ($Uninstall)     { Invoke-Uninstall;     if ($Elevated -and -not $Silent) { Read-Host "`nPress Enter to exit" }; exit 0 }
 if ($Revert)        { Invoke-Revert;        Write-Log "REVERT | Completed."; if ($Elevated -and -not $Silent) { Read-Host "`nPress Enter to exit" }; exit 0 }
@@ -1177,6 +1352,11 @@ function Show-HardwareSummary($Hw, $State) {
     if ($State.IsInstalled) {
         $verStr = if ($State.Version) { "v$($State.Version)" } else { "installed" }
         Write-Host ("  Install Status ...: Installed ({0} | Profile: {1})" -f $verStr, $State.Profile) -ForegroundColor Green
+        $runningHash   = (Get-FileHash -Path $PSCommandPath -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
+        $installedHash = (Get-FileHash -Path $InstalledScript -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
+        if ($installedHash -and $runningHash -and ($runningHash -ne $installedHash)) {
+            Write-Host "  Update Available .: Installed copy differs from this script (run -Update)" -ForegroundColor Yellow
+        }
     } else {
         Write-Host "  Install Status ...: Not installed" -ForegroundColor DarkGray
     }

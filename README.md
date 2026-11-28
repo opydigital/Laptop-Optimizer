@@ -29,6 +29,7 @@ A lightweight, hardware-aware PowerShell utility to optimize **Windows 11 laptop
     - **`[2]` Native On-Boot Only (Recommended for Competitive Gamers)**: Re-applies optimizations **once at logon** via Task Scheduler (`conhost.exe --headless`, `RunLevel Highest`, no UAC prompt) and **exits immediately (~1–2s)** — leaving **zero background processes** while playing competitive games with kernel anti-cheats (Riot Vanguard, EasyAntiCheat, BattlEye, FACEIT, Ricochet).
 - **Built-in Uninstall & Full Rollback**: When an existing installation is detected, `RUNME.bat` offers **`[5] Uninstall & Revert All Changes`** (also available via `-Uninstall`), which removes the scheduled task, restores all backed-up registry/service/NTFS/power/Ethernet settings, and deletes `%ProgramFiles%\Opydigital\LaptopOptimizer\`.
 - **Dry-Run Mode**: Inspect detected hardware, install status, and optimization plan without Administrator privileges (`RUNME.bat -DryRun`).
+- **Self-Update & Diagnostics**: `-Update` refreshes the installed copy while preserving your profile, backups, and scheduled task; the menu flags when the installed copy is out of date. `-Report` exports a full diagnostic snapshot (no admin required).
 
 ---
 
@@ -94,6 +95,8 @@ For a complete technical breakdown of every registry key, service, and command, 
 | `-Revert` | Yes | Removes the scheduled task and restores all backed-up `.reg` files, service states, NTFS behavior, and power settings. |
 | `-InstallTask` | Yes | Registers `Opydigital_LaptopOptimizer` in Profile `[1]` mode (`-BootApply -PriorityLoop`). Requires an existing installation (restore point + backups). |
 | `-UninstallTask` | Yes | Removes the `Opydigital_LaptopOptimizer` scheduled task without reverting registry tweaks. |
+| `-Update` | Yes | Updates the installed Program Files copy with the script being run (preserves profile, backups, and scheduled task). |
+| `-Report` | No | Prints and saves a read-only diagnostic report (hardware, install state, task, recent log) to `%TEMP%`. |
 | `-BootApply` | Internal | Invoked automatically by Task Scheduler at logon to silently re-apply native tweaks and exit. |
 | `-PriorityLoop` | Internal | Invoked automatically by Task Scheduler in Profile `[1]` after `-BootApply`. |
 

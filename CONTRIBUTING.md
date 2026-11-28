@@ -23,7 +23,13 @@ Before opening a pull request:
    ```powershell
    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\LaptopOptimizer.ps1 -DryRun
    ```
-3. Verify apply and `-Revert` behavior on a test machine or VM.
+3. Run the test suite and analyzer (requires Pester 5+ and PSScriptAnalyzer, e.g. `Install-Module Pester, PSScriptAnalyzer -Scope CurrentUser`):
+   ```powershell
+   Invoke-Pester -Path .\tests
+   Invoke-ScriptAnalyzer -Path .\LaptopOptimizer.ps1 -Severity Error
+   ```
+   CI (`.github/workflows/ci.yml`) runs all of the above automatically on every push and pull request.
+4. Verify apply and `-Revert` behavior on a test machine or VM.
 
 ## Pull Requests
 

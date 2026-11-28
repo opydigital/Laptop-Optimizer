@@ -4,7 +4,21 @@ All notable changes to **Opydigital - Laptop Optimizer** will be documented in t
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.0.5] - 2026-11-28
+
+### Added
+- **Self-Update (`-Update`)**: refreshes the installed Program Files copy from a newer running script (SHA256 comparison), preserving profile, backups, and the scheduled task; the hardware summary now flags `Update Available` when the installed copy differs.
+- **Diagnostic Report (`-Report`)**: read-only snapshot (hardware, install state, task status, restore/backup presence, last 30 log lines) printed and saved to `%TEMP%` — no admin required.
+- **UWP-aware Priority Loop**: foreground apps hosted by `ApplicationFrameHost` now boost the real child process (cached resolution); `ApplicationFrameHost` itself is excluded.
+- **Faithful rollback backups**: `original_values.json` (location consent, Maps auto-update, Copilot auto-startup, `SvcHostSplitThresholdInKB`, per-adapter EEE/Green Ethernet) and full power-plan export (`power_plan.pow` + `.guid`) captured at install and restored by `-Revert` / `-Uninstall`.
+- **CI (GitHub Actions)**: syntax parse, PSScriptAnalyzer (Error severity), Pester test suite, and `-DryRun` smoke test on `windows-latest`.
+- **Pester tests** (`tests/LaptopOptimizer.Tests.ps1`): exclusions parsing, install-state roundtrip, checked-native failure logging, and hardware detection; the script supports dot-sourcing without triggering entry points.
+
+### Changed
+- System Restore quota is only **added** when no shadow storage association exists — never resized, so existing quotas and restore points are preserved.
+- RAM classification uses ceiling instead of rounding (16 GB laptops reporting ~15.4 GB usable now qualify for `KERN`).
+- Uninstall from the install directory retries removal for up to 15 s instead of a fixed 2 s delay.
+- Critical native commands and `Set-RegValue` log failures to `tweaks_log.txt` (`FAIL | ...`) instead of failing silently.
 
 ### Fixed
 - `-Revert` now removes the `Opydigital_LaptopOptimizer` scheduled task, so reverted tweaks are no longer silently re-applied at the next logon.

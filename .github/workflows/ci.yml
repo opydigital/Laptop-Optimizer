@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: PowerShell syntax parse
+        run: |
+          $t = $null; $e = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\LaptopOptimizer.ps1", [ref]$t, [ref]$e)
+          if ($e.Count) {
+            $e | ForEach-Object { Write-Host "$($_.Extent.StartLineNumber): $($_.Message)" }
+            exit 1
+          }
+          Write-Host 'Syntax OK'
+
+      - name: Install PSScriptAnalyzer and Pester
+        run: |
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          Install-Module Pester -Force -Scope CurrentUser -SkipPublisherCheck
+
+      - name: PSScriptAnalyzer (Error severity fails the build)
+        run: |
+          $results = Invoke-ScriptAnalyzer -Path .\LaptopOptimizer.ps1 -Severity Error
+          if ($results) {
+            $results | Format-Table -AutoSize
+            exit 1
+          }
+          Write-Host 'PSScriptAnalyzer: no errors'
+
+      - name: Pester tests
+        run: |
+          Import-Module Pester -MinimumVersion 5.0
+          $cfg = New-PesterConfiguration
+          $cfg.Run.Path = '.\tests'
+          $cfg.Run.Exit = $true
+          $cfg.Output.Verbosity = 'Detailed'
+          Invoke-Pester -Configuration $cfg
+
+      - name: DryRun smoke test
+        run: |
+          .\LaptopOptimizer.ps1 -DryRun
+          if ($LASTEXITCODE -ne 0) { exit 1 }

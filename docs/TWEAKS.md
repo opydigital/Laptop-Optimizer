@@ -9,7 +9,7 @@ This document lists every system modification performed by `LaptopOptimizer.ps1`
 Before any tweak is applied on the first run:
 
 1. Checks `HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore\RPSessionInterval` and `Win32_ShadowStorage` (OS-language independent).
-2. If System Restore is disabled, enables it on `%SystemDrive%\` via `Enable-ComputerRestore` and reserves a **10%** shadow storage quota via `vssadmin resize/add shadowstorage /maxsize=10%`.
+2. If System Restore appears disabled (`RPSessionInterval`), enables it on `%SystemDrive%\` via `Enable-ComputerRestore`. A **10%** shadow storage quota is reserved via `vssadmin add shadowstorage` **only when no association exists** — an existing quota is never resized (shrinking could discard older restore points).
 3. Temporarily sets `SystemRestorePointCreationFrequency = 0` (restored in a `finally` block) so Windows' 24-hour throttle does not silently skip creation.
 4. Calls `Checkpoint-Computer -Description 'Opydigital - Laptop Optimizer' -RestorePointType 'MODIFY_SETTINGS'`.
 5. Confirms via `Get-ComputerRestorePoint` that a higher `SequenceNumber` was created. If not, the script **aborts with exit code `1`**.
@@ -104,6 +104,7 @@ Before any tweak is applied on the first run:
   - **Profile `[1]` — Standard + Background Priority Loop**: runs `-BootApply -PriorityLoop`. After re-applying native tweaks, it polls `GetForegroundWindow()` every 2 seconds and boosts the active non-excluded process to `AboveNormal`, while **automatically pausing** whenever `SHQueryUserNotificationState` reports a fullscreen Direct3D app (`QUNS_BUSY` / `QUNS_RUNNING_D3D_FULL_SCREEN`) or an active kernel anti-cheat (`vgc`, `EasyAntiCheat`, `EasyAntiCheat_EOS`, `BEService`, `BEDaisy`, `FACEIT`, `EAAntiCheat`, `xhunter1`, `HoYoKProtect`) is detected.
 - Switching between Profile `[1]` and `[2]` cleanly replaces the existing task.
 - `-InstallTask` requires an existing installation (installed script + restore point marker + backups) and refuses to register the task otherwise. As a safety net, the `-BootApply` / `-PriorityLoop` entry point aborts without applying anything if the restore point marker or backup directory is missing.
+- `-Update` refreshes the installed copy from a newer running script (SHA256 comparison), preserving the profile in `install_state.json`, backups, and the scheduled task. The hardware summary flags `Update Available` whenever the installed copy differs from the running script.
 
 ---
 
@@ -131,10 +132,19 @@ Running `.\RUNME.bat -Uninstall` (or choosing `[5]` in the menu when already ins
 1. Stops and unregisters `Opydigital_LaptopOptimizer` (both `-Uninstall` and `-Revert`), so reverted tweaks are not re-applied at the next logon.
 2. Re-imports every `.reg` backup saved in `backup_tweaks/` (including service configurations for `DiagTrack`, `SysMain`, `WSearch`, `WerSvc`, and `lfsvc`).
 3. Removes added override values and debloat policies (`WaitToKillServiceTimeout`, `StartupDelayInMSec`, `LetAppsRunInBackground`, `DODownloadMode`, GameDVR/Defender/NVIDIA/Copilot/AI/Edge policies, Bing Search, Widgets, and QoL UI overrides).
-4. Restores NTFS behavior (`disablelastaccess = 2` System Managed, `disable8dot3 = 2` per-volume default, `memoryusage = 1`), battery `PROCTHROTTLEMAX` to `100`, AC PCIe ASPM and USB Selective Suspend to `1` (enabled), and re-enables Ethernet EEE / Green Ethernet on wired adapters.
+4. Restores NTFS behavior (`disablelastaccess = 2` System Managed, `disable8dot3 = 2` per-volume default, `memoryusage = 1`) and the **original values captured at install time** in `backup_tweaks/original_values.json` (location consent, Maps auto-update, Copilot auto-startup state, `SvcHostSplitThresholdInKB`, per-adapter EEE / Green Ethernet). The original power plan is imported from `power_plan.pow` + `power_plan.guid` (exact scheme and settings); installs without these backups fall back to safe defaults (`PROCTHROTTLEMAX = 100`, AC ASPM / USB Selective Suspend enabled, EEE on).
 5. Re-enables the disabled telemetry/maintenance scheduled tasks.
 6. Deletes `%ProgramFiles%\Opydigital\LaptopOptimizer\` cleanly.
 
 > **Notes:**
 > - AppX bloatware removal (Debloat item 9) is **not reversible** by `-Revert`/`-Uninstall`; removed apps can be reinstalled manually from the Microsoft Store.
 > - `-Revert` also removes the scheduled task; only `-Uninstall` additionally deletes the installation folder and backups.
+
+---
+
+## 7. Diagnostics, Self-Update & Failure Logging
+
+- **`-Report`** (no admin required): prints and saves a diagnostic snapshot — hardware profile, install state, scheduled-task status, restore/backup presence, and the last 30 log lines — to `%TEMP%\LaptopOptimizer_report_<timestamp>.txt`.
+- **`-Update`** (admin): compares the running script with the installed copy by SHA256 and refreshes it when they differ, preserving the profile, backups, and scheduled task. The new code takes effect at the next logon.
+- **Failure logging**: critical native commands (`sc.exe config`, `powercfg`, `fsutil`, `reg.exe add`) and `Set-RegValue` write `FAIL | ...` entries to `tweaks_log.txt` on error instead of failing silently. Expected failures (e.g. `sc stop` on an already-stopped service, `reg delete` of an absent value) remain silent.
+- **UWP-aware priority loop**: when the foreground window belongs to `ApplicationFrameHost`, the loop resolves and boosts the real child process (cached per PID); `ApplicationFrameHost` itself is excluded from boosting.
