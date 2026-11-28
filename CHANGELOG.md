@@ -4,7 +4,7 @@ All notable changes to **Opydigital - Laptop Optimizer** will be documented in t
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.0.7] - 2026-11-28
 
 ### Added
 - **One-liner web installer**: `irm https://github.com/opydigital/Laptop-Optimizer/releases/latest/download/install.ps1 | iex` — session-safe (iex-safe) bootstrap that downloads the latest release assets, verifies SHA256 checksums (`SHA256SUMS.txt`), and launches the optimizer. Releases now ship `install.ps1` and `SHA256SUMS.txt` alongside the script and launcher; CI validates the download + checksum path end-to-end.
