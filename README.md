@@ -8,6 +8,40 @@ A lightweight, hardware-aware PowerShell utility to optimize **Windows 11 laptop
 
 ---
 
+## Installation
+
+### Option A — One-liner Web Install (Recommended, always the latest release)
+
+```powershell
+irm https://github.com/opydigital/Laptop-Optimizer/releases/latest/download/install.ps1 | iex
+```
+
+Downloads the latest `LaptopOptimizer.ps1` + `RUNME.bat` from the GitHub release, **verifies their SHA256 checksums** (`SHA256SUMS.txt`), and launches the optimizer — which requests UAC and installs itself to Program Files. Run the same one-liner again anytime to get the newest version. The bootstrap is session-safe (no `exit`, no window closing).
+
+### Option B — One-Click Launcher (manual download)
+
+1. Download `RUNME.bat` and `LaptopOptimizer.ps1` from the [latest release](https://github.com/opydigital/Laptop-Optimizer/releases/latest) into the same folder (or clone the repository).
+2. **Double-click `RUNME.bat`** — it opens maximized, automatically requests UAC elevation, shows your hardware & install status, and lets you choose **`[1]` Standard Laptop**, **`[2]` Gaming Laptop**, **`[3]` Windows 11 Debloat Wizard**, **`[4]` Clean RAM Standby Cache & Temp Files**, or **`[5]` Uninstall & Revert** (when already installed).
+
+### Option C — PowerShell CLI
+
+```powershell
+# Preview without changes (no admin required)
+.\RUNME.bat -DryRun
+.\RUNME.bat -DryRun -Gaming
+
+# Interactive menu (Standard / Gaming / Debloat / Uninstall)
+.\RUNME.bat
+
+# Launch the interactive Windows 11 Debloat wizard directly
+.\RUNME.bat -Debloat
+
+# Full uninstall and rollback from CLI
+.\RUNME.bat -Uninstall
+```
+
+---
+
 ## Key Features
 
 - **One-Click Launcher (`RUNME.bat`)**: Double-click to launch with automatic `ExecutionPolicy Bypass`, UAC elevation, installation status detection, profile switching, and full uninstall.
@@ -56,47 +90,13 @@ For a complete technical breakdown of every registry key, service, and command, 
 
 ---
 
-## Quick Start
-
-### Option A — One-Click Launcher (Recommended)
-
-1. Download `RUNME.bat` and `LaptopOptimizer.ps1` into the same folder (or clone the repository).
-2. **Double-click `RUNME.bat`** — it opens maximized, automatically requests UAC elevation, shows your hardware & install status, and lets you choose **`[1]` Standard Laptop**, **`[2]` Gaming Laptop**, **`[3]` Windows 11 Debloat Wizard**, **`[4]` Clean RAM Standby Cache & Temp Files**, or **`[5]` Uninstall & Revert** (when already installed).
-
-### Option B — One-liner Web Install (always the latest release)
-
-```powershell
-irm https://github.com/opydigital/Laptop-Optimizer/releases/latest/download/install.ps1 | iex
-```
-
-Downloads the latest `LaptopOptimizer.ps1` + `RUNME.bat` from the GitHub release, **verifies their SHA256 checksums** (`SHA256SUMS.txt`), and launches the optimizer — which requests UAC and installs itself to Program Files. Run the same one-liner again anytime to get the newest version. The bootstrap is session-safe (no `exit`, no window closing).
-
-### Option C — PowerShell CLI
-
-```powershell
-# Preview without changes (no admin required)
-.\RUNME.bat -DryRun
-.\RUNME.bat -DryRun -Gaming
-
-# Interactive menu (Standard / Gaming / Debloat / Uninstall)
-.\RUNME.bat
-
-# Launch the interactive Windows 11 Debloat wizard directly
-.\RUNME.bat -Debloat
-
-# Full uninstall and rollback from CLI
-.\RUNME.bat -Uninstall
-```
-
----
-
 ## CLI Parameters
 
 | Parameter | Admin Required | Description |
 | :--- | :---: | :--- |
 | `-DryRun` | No | Displays detected hardware (including dGPU), install status, and optimization plan without making any changes. |
 | `-Gaming` | Yes | Enables the Gaming Laptop optimization suite (can be combined with `-DryRun`, `-Silent`, or `-InstallTask`). |
-| `-Debloat` | Yes | Launches the interactive Automatic / Custom Windows 11 Debloat submenu directly. |
+| `-Debloat` | Yes | Launches the interactive Productivity / Automatic / Custom Windows 11 Debloat submenu directly. |
 | `-CleanRam` | Yes | Purges the Windows Standby RAM list (`ntdll.dll`) and cleans temporary files. |
 | `-Silent` | Yes | Applies Native On-Boot without prompts (combine with `-Gaming` and/or `-InstallTask`). |
 | `-Uninstall` | Yes | Removes the scheduled task, reverts all system settings, and deletes `%ProgramFiles%\Opydigital\LaptopOptimizer\`. |
