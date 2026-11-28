@@ -35,11 +35,15 @@ jobs:
 
       - name: PSScriptAnalyzer (Error severity fails the build)
         run: |
-          $results = Invoke-ScriptAnalyzer -Path .\LaptopOptimizer.ps1, .\install.ps1 -Severity Error
-          if ($results) {
-            $results | Format-Table -AutoSize
-            exit 1
+          $failed = $false
+          foreach ($f in @('LaptopOptimizer.ps1', 'install.ps1')) {
+            $results = Invoke-ScriptAnalyzer -Path ".\$f" -Severity Error
+            if ($results) {
+              $results | Format-Table -AutoSize
+              $failed = $true
+            }
           }
+          if ($failed) { exit 1 }
           Write-Host 'PSScriptAnalyzer: no errors'
 
       - name: Pester tests
