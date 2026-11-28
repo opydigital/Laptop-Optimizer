@@ -16,12 +16,16 @@ jobs:
 
       - name: PowerShell syntax parse
         run: |
-          $t = $null; $e = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\LaptopOptimizer.ps1", [ref]$t, [ref]$e)
-          if ($e.Count) {
-            $e | ForEach-Object { Write-Host "$($_.Extent.StartLineNumber): $($_.Message)" }
-            exit 1
+          $failed = $false
+          foreach ($f in @('LaptopOptimizer.ps1', 'install.ps1')) {
+            $t = $null; $e = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\$f", [ref]$t, [ref]$e)
+            if ($e.Count) {
+              $e | ForEach-Object { Write-Host "${f}:$($_.Extent.StartLineNumber): $($_.Message)" }
+              $failed = $true
+            }
           }
+          if ($failed) { exit 1 }
           Write-Host 'Syntax OK'
 
       - name: Install PSScriptAnalyzer and Pester
@@ -31,7 +35,7 @@ jobs:
 
       - name: PSScriptAnalyzer (Error severity fails the build)
         run: |
-          $results = Invoke-ScriptAnalyzer -Path .\LaptopOptimizer.ps1 -Severity Error
+          $results = Invoke-ScriptAnalyzer -Path .\LaptopOptimizer.ps1, .\install.ps1 -Severity Error
           if ($results) {
             $results | Format-Table -AutoSize
             exit 1
@@ -51,3 +55,7 @@ jobs:
         run: |
           .\LaptopOptimizer.ps1 -DryRun
           if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Web installer download + checksum test
+        run: |
+          .\install.ps1 -DownloadOnly

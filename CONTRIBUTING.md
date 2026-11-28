@@ -36,3 +36,10 @@ Before opening a pull request:
 - Fork the repository and create a feature branch from `main`.
 - Update `docs/TWEAKS.md` and `CHANGELOG.md` when adding or modifying tweaks.
 - Open a pull request describing the motivation, changes, and test results.
+
+## Release Process
+
+1. Bump `$AppVersion` in `LaptopOptimizer.ps1` and finalize the `CHANGELOG.md` section.
+2. Commit, tag (`vX.Y.Z`) and push.
+3. Create the GitHub release with **four assets**: `LaptopOptimizer.ps1`, `RUNME.bat`, `install.ps1`, and `SHA256SUMS.txt` (SHA256 of `LaptopOptimizer.ps1` and `RUNME.bat`, one `<HASH>  <filename>` line per file).
+4. Verify the web installer end-to-end: `.\install.ps1 -DownloadOnly` (or the full `irm ... | iex` one-liner on a test machine).

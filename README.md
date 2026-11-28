@@ -63,7 +63,15 @@ For a complete technical breakdown of every registry key, service, and command, 
 1. Download `RUNME.bat` and `LaptopOptimizer.ps1` into the same folder (or clone the repository).
 2. **Double-click `RUNME.bat`** — it opens maximized, automatically requests UAC elevation, shows your hardware & install status, and lets you choose **`[1]` Standard Laptop**, **`[2]` Gaming Laptop**, **`[3]` Windows 11 Debloat Wizard**, **`[4]` Clean RAM Standby Cache & Temp Files**, or **`[5]` Uninstall & Revert** (when already installed).
 
-### Option B — PowerShell CLI
+### Option B — One-liner Web Install (always the latest release)
+
+```powershell
+irm https://github.com/opydigital/Laptop-Optimizer/releases/latest/download/install.ps1 | iex
+```
+
+Downloads the latest `LaptopOptimizer.ps1` + `RUNME.bat` from the GitHub release, **verifies their SHA256 checksums** (`SHA256SUMS.txt`), and launches the optimizer — which requests UAC and installs itself to Program Files. Run the same one-liner again anytime to get the newest version. The bootstrap is session-safe (no `exit`, no window closing).
+
+### Option C — PowerShell CLI
 
 ```powershell
 # Preview without changes (no admin required)
