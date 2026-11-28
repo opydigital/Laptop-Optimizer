@@ -110,7 +110,13 @@ Before any tweak is applied on the first run:
 
 ## 5. Interactive Windows 11 Debloat Wizard (`[3]` / `-Debloat`)
 
-Based on [ChrisTitusTech/winutil](https://github.com/ChrisTitusTech/winutil). A submenu offers **`[1]` Automatic Debloat** (applies all 10 safe tweaks below in one step) or **`[2]` Custom Debloat** (step-by-step `[Y/N]` prompt across 11 items, including the optional Mouse Acceleration tweak). Both modes run only after ensuring the mandatory first-run System Restore point and registry backups:
+Based on [ChrisTitusTech/winutil](https://github.com/ChrisTitusTech/winutil). A submenu offers three profiles:
+
+- **`[1]` Productivity Debloat (lightweight)** — the everyday profile: applies only items **1 (Telemetry), 3 (Location), 4 (Consumer Features), 6 (Bing Search & Start), 7 (Widgets) and 9 (AppX bloatware)**. Activity History, Copilot/AI, Edge policies, QoL UI tweaks and Mouse Acceleration are kept untouched to minimize productivity impact.
+- **`[2]` Automatic Debloat** — applies all 10 safe tweaks below in one step.
+- **`[3]` Custom Debloat** — step-by-step `[Y/N]` prompt across 11 items, including the optional Mouse Acceleration tweak.
+
+All modes run only after ensuring the mandatory first-run System Restore point and registry backups:
 
 1. **Telemetry & Diagnostics**: `AllowTelemetry = 0`, `AdvertisingInfo\Enabled = 0`, `TailoredExperiencesWithDiagnosticDataEnabled = 0`, `OnlineSpeechPrivacy\HasAccepted = 0`, `Input\TIPC\Enabled = 0`, `RestrictImplicitInkCollection/TextCollection = 1`, `Start_TrackProgs = 0`, `NumberOfSIUFInPeriod = 0`, disables `DiagTrack` and `WerSvc`.
 2. **Activity History**: `EnableActivityFeed = 0`, `PublishUserActivities = 0`, `UploadUserActivities = 0`.

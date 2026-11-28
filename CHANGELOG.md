@@ -4,6 +4,11 @@ All notable changes to **Opydigital - Laptop Optimizer** will be documented in t
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- **Productivity Debloat profile** (`[1]` in the Debloat submenu): lightweight everyday set applying only Telemetry, Location, Consumer Features, Bing Search & Start Recommendations, Widgets, and AppX bloatware removal — keeps Copilot/AI, Edge policies, Activity History, QoL UI tweaks, and mouse settings untouched. Automatic Debloat moved to `[2]`, Custom Debloat to `[3]`.
+
 ## [1.0.5] - 2026-11-28
 
 ### Added

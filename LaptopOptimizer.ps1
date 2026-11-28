@@ -801,7 +801,7 @@ function Invoke-Optimize($Hw, [bool]$EnableGaming, [bool]$EnablePriorityLoop) {
 
 # ---------- Interactive Windows 11 Debloat (WinUtil-based) ----------
 function Read-YesNo([string]$Question) {
-    $ans = Read-Host "  $Question [Y/N]"
+    $ans = (Read-Host "  $Question [Y/N]").Trim()
     return ($ans -in @('Y','y','Yes','yes'))
 }
 
@@ -812,7 +812,7 @@ function Prompt-PostAction {
     Write-Host "  [Enter] " -ForegroundColor Cyan -NoNewline
     Write-Host "Return to Main Menu" -ForegroundColor White
     Write-Host ""
-    $ans = Read-Host "Type R to restart now, or press Enter for Main Menu"
+    $ans = (Read-Host "Type R to restart now, or press Enter for Main Menu").Trim()
     if ($ans -in @('R','r','Restart','restart')) {
         Write-Host "  [*] Restarting Windows in 5 seconds..." -ForegroundColor Yellow
         Start-Sleep -Seconds 5
@@ -821,18 +821,25 @@ function Prompt-PostAction {
     }
 }
 
-function Invoke-DebloatWizard([switch]$Auto) {
+function Invoke-DebloatWizard([switch]$Auto, [switch]$Productivity) {
     $autoMode = [bool]$Auto
+    $prodMode = [bool]$Productivity
 
-    if (-not $autoMode -and -not $Silent) {
+    if (-not $autoMode -and -not $prodMode -and -not $Silent) {
         Write-Section "WINDOWS 11 DEBLOAT (WINUTIL-BASED)"
-        Write-Host "  [1] " -ForegroundColor Cyan -NoNewline
+        Write-Host "  [1] " -ForegroundColor Green -NoNewline
+        Write-Host "Productivity Debloat (Lightweight — recommended for daily use)" -ForegroundColor White
+        Write-Host "      Applies only Telemetry, Location, Consumer Features, Bing Search," -ForegroundColor Gray
+        Write-Host "      Widgets & AppX bloatware removal. Keeps Copilot/AI, Edge policies," -ForegroundColor Gray
+        Write-Host "      Activity History, UI tweaks & mouse settings untouched." -ForegroundColor Gray
+        Write-Host ""
+        Write-Host "  [2] " -ForegroundColor Cyan -NoNewline
         Write-Host "Automatic Debloat (Applies all 10 safe tweaks)" -ForegroundColor White
         Write-Host "      Applies Telemetry, Activity History, Location, Consumer Features," -ForegroundColor Gray
         Write-Host "      Copilot/AI policies, Bing Search, Widgets, Edge Debloat, AppX" -ForegroundColor Gray
         Write-Host "      bloatware removal, and Quality-of-Life UI tweaks in one step." -ForegroundColor Gray
         Write-Host ""
-        Write-Host "  [2] " -ForegroundColor Yellow -NoNewline
+        Write-Host "  [3] " -ForegroundColor Yellow -NoNewline
         Write-Host "Custom Debloat (Step-by-Step [Y/N])" -ForegroundColor White
         Write-Host "      Prompts individually for each of the 11 categories so you choose" -ForegroundColor Gray
         Write-Host "      exactly what to disable or keep (incl. Copilot & Mouse Accel)." -ForegroundColor Gray
@@ -841,10 +848,11 @@ function Invoke-DebloatWizard([switch]$Auto) {
         Write-Host "Back to Main Menu" -ForegroundColor Gray
         Write-Host ""
 
-        $dChoice = Read-Host "Choose debloat mode [1 / 2 / 0]"
+        $dChoice = (Read-Host "Choose debloat mode [1 / 2 / 3 / 0]").Trim()
         switch ($dChoice) {
-            '1' { $autoMode = $true }
-            '2' { $autoMode = $false }
+            '1' { $prodMode = $true }
+            '2' { $autoMode = $true }
+            '3' { }
             default { return $false }
         }
         Write-Host ""
@@ -857,15 +865,23 @@ function Invoke-DebloatWizard([switch]$Auto) {
     }
     Backup-OriginalState
     Write-Host ""
-    Write-Section $(if ($autoMode) { "AUTOMATIC DEBLOAT" } else { "CUSTOM DEBLOAT SELECTION" })
+    Write-Section $(if ($autoMode) { "AUTOMATIC DEBLOAT" } elseif ($prodMode) { "PRODUCTIVITY DEBLOAT (LIGHTWEIGHT)" } else { "CUSTOM DEBLOAT SELECTION" })
 
     $applied = @()
-    $totalSteps = if ($autoMode) { 10 } else { 11 }
+    $totalSteps = if ($autoMode) { 10 } elseif ($prodMode) { 6 } else { 11 }
+    $stepNum = 0
+    # Productivity profile: lightweight everyday set (Telemetry, Location, Consumer, Bing, Widgets, AppX)
+    $prodItems = @(1, 3, 4, 6, 7, 9)
 
     # 1. Telemetry & Diagnostics
-    Write-Host "`n  [1/$totalSteps] Telemetry & Diagnostics" -ForegroundColor Cyan
-    Write-Host "         Disables Windows telemetry, Advertising ID, Tailored Experiences, DiagTrack & WerSvc." -ForegroundColor Gray
-    if ($autoMode -or (Read-YesNo "Disable Telemetry & Diagnostics?")) {
+    $inProfile = (-not $prodMode) -or ($prodItems -contains 1)
+    if ($inProfile) {
+        $stepNum++
+        Write-Host "`n  [$stepNum/$totalSteps] Telemetry & Diagnostics" -ForegroundColor Cyan
+        Write-Host "         Disables Windows telemetry, Advertising ID, Tailored Experiences, DiagTrack & WerSvc." -ForegroundColor Gray
+    }
+    $doItem = if ($autoMode) { $true } elseif ($prodMode) { $inProfile } else { Read-YesNo "Disable Telemetry & Diagnostics?" }
+    if ($doItem) {
         Set-RegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo' 'Enabled' 0 'DWord'
         Set-RegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Privacy' 'TailoredExperiencesWithDiagnosticDataEnabled' 0 'DWord'
         Set-RegValue 'HKCU:\Software\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy' 'HasAccepted' 0 'DWord'
@@ -886,9 +902,14 @@ function Invoke-DebloatWizard([switch]$Auto) {
     }
 
     # 2. Activity History
-    Write-Host "`n  [2/$totalSteps] Activity History" -ForegroundColor Cyan
-    Write-Host "         Stops Windows from collecting and syncing your Activity Feed." -ForegroundColor Gray
-    if ($autoMode -or (Read-YesNo "Disable Activity History?")) {
+    $inProfile = (-not $prodMode) -or ($prodItems -contains 2)
+    if ($inProfile) {
+        $stepNum++
+        Write-Host "`n  [$stepNum/$totalSteps] Activity History" -ForegroundColor Cyan
+        Write-Host "         Stops Windows from collecting and syncing your Activity Feed." -ForegroundColor Gray
+    }
+    $doItem = if ($autoMode) { $true } elseif ($prodMode) { $inProfile } else { Read-YesNo "Disable Activity History?" }
+    if ($doItem) {
         Set-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' 'EnableActivityFeed' 0 'DWord'
         Set-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' 'PublishUserActivities' 0 'DWord'
         Set-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' 'UploadUserActivities' 0 'DWord'
@@ -897,9 +918,14 @@ function Invoke-DebloatWizard([switch]$Auto) {
     }
 
     # 3. Location Tracking
-    Write-Host "`n  [3/$totalSteps] Location Tracking" -ForegroundColor Cyan
-    Write-Host "         Disables Windows Location service (lfsvc), sensor tracking, and auto map updates." -ForegroundColor Gray
-    if ($autoMode -or (Read-YesNo "Disable Location Tracking?")) {
+    $inProfile = (-not $prodMode) -or ($prodItems -contains 3)
+    if ($inProfile) {
+        $stepNum++
+        Write-Host "`n  [$stepNum/$totalSteps] Location Tracking" -ForegroundColor Cyan
+        Write-Host "         Disables Windows Location service (lfsvc), sensor tracking, and auto map updates." -ForegroundColor Gray
+    }
+    $doItem = if ($autoMode) { $true } elseif ($prodMode) { $inProfile } else { Read-YesNo "Disable Location Tracking?" }
+    if ($doItem) {
         Set-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location' 'Value' 'Deny' 'String'
         Set-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Sensor\Overrides\{BFA794E4-F964-4FDB-90F6-51056BFE4B44}' 'SensorPermissionState' 0 'DWord'
         Set-RegValue 'HKLM:\SYSTEM\Maps' 'AutoUpdateEnabled' 0 'DWord'
@@ -910,18 +936,28 @@ function Invoke-DebloatWizard([switch]$Auto) {
     }
 
     # 4. Windows Consumer Features
-    Write-Host "`n  [4/$totalSteps] Windows Consumer Features" -ForegroundColor Cyan
-    Write-Host "         Prevents Windows from auto-installing promoted Store apps and consumer suggestions." -ForegroundColor Gray
-    if ($autoMode -or (Read-YesNo "Disable Consumer Features?")) {
+    $inProfile = (-not $prodMode) -or ($prodItems -contains 4)
+    if ($inProfile) {
+        $stepNum++
+        Write-Host "`n  [$stepNum/$totalSteps] Windows Consumer Features" -ForegroundColor Cyan
+        Write-Host "         Prevents Windows from auto-installing promoted Store apps and consumer suggestions." -ForegroundColor Gray
+    }
+    $doItem = if ($autoMode) { $true } elseif ($prodMode) { $inProfile } else { Read-YesNo "Disable Consumer Features?" }
+    if ($doItem) {
         Set-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent' 'DisableWindowsConsumerFeatures' 1 'DWord'
         Write-Host "         [OK] Consumer Features disabled." -ForegroundColor Green
         $applied += 'ConsumerFeatures'
     }
 
     # 5. Windows Copilot & AI Features (Recall / Notepad AI)
-    Write-Host "`n  [5/$totalSteps] Windows Copilot & AI Features" -ForegroundColor Cyan
-    Write-Host "         Disables Windows Copilot policy, Recall AI analysis, Notepad AI, and hides AI Components." -ForegroundColor Gray
-    if ($autoMode -or (Read-YesNo "Disable Copilot & Windows AI?")) {
+    $inProfile = (-not $prodMode) -or ($prodItems -contains 5)
+    if ($inProfile) {
+        $stepNum++
+        Write-Host "`n  [$stepNum/$totalSteps] Windows Copilot & AI Features" -ForegroundColor Cyan
+        Write-Host "         Disables Windows Copilot policy, Recall AI analysis, Notepad AI, and hides AI Components." -ForegroundColor Gray
+    }
+    $doItem = if ($autoMode) { $true } elseif ($prodMode) { $inProfile } else { Read-YesNo "Disable Copilot & Windows AI?" }
+    if ($doItem) {
         Set-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot' 'TurnOffWindowsCopilot' 1 'DWord'
         Set-RegValue 'HKCU:\Software\Policies\Microsoft\Windows\WindowsCopilot' 'TurnOffWindowsCopilot' 1 'DWord'
         Set-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI' 'DisableAIDataAnalysis' 1 'DWord'
@@ -932,9 +968,14 @@ function Invoke-DebloatWizard([switch]$Auto) {
     }
 
     # 6. Start Menu Bing Search & Recommendations
-    Write-Host "`n  [6/$totalSteps] Start Menu Bing Web Search & Recommendations" -ForegroundColor Cyan
-    Write-Host "         Disables Bing web results in Windows Search and hides Start Menu recommendations." -ForegroundColor Gray
-    if ($autoMode -or (Read-YesNo "Disable Bing Search & Start Recommendations?")) {
+    $inProfile = (-not $prodMode) -or ($prodItems -contains 6)
+    if ($inProfile) {
+        $stepNum++
+        Write-Host "`n  [$stepNum/$totalSteps] Start Menu Bing Web Search & Recommendations" -ForegroundColor Cyan
+        Write-Host "         Disables Bing web results in Windows Search and hides Start Menu recommendations." -ForegroundColor Gray
+    }
+    $doItem = if ($autoMode) { $true } elseif ($prodMode) { $inProfile } else { Read-YesNo "Disable Bing Search & Start Recommendations?" }
+    if ($doItem) {
         Set-RegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Search' 'BingSearchEnabled' 0 'DWord'
         Set-RegValue 'HKCU:\Software\Policies\Microsoft\Windows\Explorer' 'DisableSearchBoxSuggestions' 1 'DWord'
         Set-RegValue 'HKLM:\SOFTWARE\Microsoft\PolicyManager\current\device\Start' 'HideRecommendedSection' 1 'DWord'
@@ -944,9 +985,14 @@ function Invoke-DebloatWizard([switch]$Auto) {
     }
 
     # 7. Windows Widgets
-    Write-Host "`n  [7/$totalSteps] Windows Widgets (News & Interests)" -ForegroundColor Cyan
-    Write-Host "         Disables the Widgets panel and removes it from the taskbar." -ForegroundColor Gray
-    if ($autoMode -or (Read-YesNo "Disable Windows Widgets?")) {
+    $inProfile = (-not $prodMode) -or ($prodItems -contains 7)
+    if ($inProfile) {
+        $stepNum++
+        Write-Host "`n  [$stepNum/$totalSteps] Windows Widgets (News & Interests)" -ForegroundColor Cyan
+        Write-Host "         Disables the Widgets panel and removes it from the taskbar." -ForegroundColor Gray
+    }
+    $doItem = if ($autoMode) { $true } elseif ($prodMode) { $inProfile } else { Read-YesNo "Disable Windows Widgets?" }
+    if ($doItem) {
         & reg.exe add "HKLM\SOFTWARE\Policies\Microsoft\Dsh" /v AllowNewsAndInterests /t REG_DWORD /d 0 /f 2>&1 | Out-Null
         Set-RegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' 'TaskbarDa' 0 'DWord'
         Write-Host "         [OK] Windows Widgets disabled." -ForegroundColor Green
@@ -954,9 +1000,14 @@ function Invoke-DebloatWizard([switch]$Auto) {
     }
 
     # 8. Microsoft Edge Debloat (keeps Edge installed)
-    Write-Host "`n  [8/$totalSteps] Microsoft Edge Debloat (keeps Edge installed)" -ForegroundColor Cyan
-    Write-Host "         Disables Edge telemetry, Shopping Assistant, Rewards, Collections, and recommendations." -ForegroundColor Gray
-    if ($autoMode -or (Read-YesNo "Apply Microsoft Edge Debloat policies?")) {
+    $inProfile = (-not $prodMode) -or ($prodItems -contains 8)
+    if ($inProfile) {
+        $stepNum++
+        Write-Host "`n  [$stepNum/$totalSteps] Microsoft Edge Debloat (keeps Edge installed)" -ForegroundColor Cyan
+        Write-Host "         Disables Edge telemetry, Shopping Assistant, Rewards, Collections, and recommendations." -ForegroundColor Gray
+    }
+    $doItem = if ($autoMode) { $true } elseif ($prodMode) { $inProfile } else { Read-YesNo "Apply Microsoft Edge Debloat policies?" }
+    if ($doItem) {
         $edgeKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
         Set-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate' 'CreateDesktopShortcutDefault' 0 'DWord'
         Set-RegValue $edgeKey 'PersonalizationReportingEnabled' 0 'DWord'
@@ -979,10 +1030,15 @@ function Invoke-DebloatWizard([switch]$Auto) {
     }
 
     # 9. Remove Common Pre-Installed Bloatware Apps (AppX)
-    Write-Host "`n  [9/$totalSteps] Remove Common Pre-Installed Bloatware (AppX)" -ForegroundColor Cyan
-    Write-Host "         Removes Clipchamp, Bing News/Weather, Solitaire, People, GetHelp, Tips, FeedbackHub, QuickAssist." -ForegroundColor Gray
-    Write-Host "         (Keeps Microsoft Store, Copilot/M365 Copilot, Calculator, Photos, Terminal, Xbox & Gaming Services.)" -ForegroundColor DarkGray
-    if ($autoMode -or (Read-YesNo "Remove pre-installed bloatware apps?")) {
+    $inProfile = (-not $prodMode) -or ($prodItems -contains 9)
+    if ($inProfile) {
+        $stepNum++
+        Write-Host "`n  [$stepNum/$totalSteps] Remove Common Pre-Installed Bloatware (AppX)" -ForegroundColor Cyan
+        Write-Host "         Removes Clipchamp, Bing News/Weather, Solitaire, People, GetHelp, Tips, FeedbackHub, QuickAssist." -ForegroundColor Gray
+        Write-Host "         (Keeps Microsoft Store, Copilot/M365 Copilot, Calculator, Photos, Terminal, Xbox & Gaming Services.)" -ForegroundColor DarkGray
+    }
+    $doItem = if ($autoMode) { $true } elseif ($prodMode) { $inProfile } else { Read-YesNo "Remove pre-installed bloatware apps?" }
+    if ($doItem) {
         $bloatApps = @(
             'Clipchamp.Clipchamp',
             'Microsoft.BingNews',
@@ -1012,9 +1068,14 @@ function Invoke-DebloatWizard([switch]$Auto) {
     }
 
     # 10. Quality-of-Life UI Tweaks (End Task on Taskbar + Clean Explorer)
-    Write-Host "`n  [10/$totalSteps] Quality-of-Life UI Tweaks (WinUtil)" -ForegroundColor Cyan
-    Write-Host "          Enables 'End Task' on taskbar right-click and opens File Explorer to This PC (hides Home/Gallery)." -ForegroundColor Gray
-    if ($autoMode -or (Read-YesNo "Apply Quality-of-Life UI tweaks?")) {
+    $inProfile = (-not $prodMode) -or ($prodItems -contains 10)
+    if ($inProfile) {
+        $stepNum++
+        Write-Host "`n  [$stepNum/$totalSteps] Quality-of-Life UI Tweaks (WinUtil)" -ForegroundColor Cyan
+        Write-Host "          Enables 'End Task' on taskbar right-click and opens File Explorer to This PC (hides Home/Gallery)." -ForegroundColor Gray
+    }
+    $doItem = if ($autoMode) { $true } elseif ($prodMode) { $inProfile } else { Read-YesNo "Apply Quality-of-Life UI tweaks?" }
+    if ($doItem) {
         Set-RegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings' 'TaskbarEndTask' 1 'DWord'
         Set-RegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' 'LaunchTo' 1 'DWord'
         Set-RegValue 'HKCU:\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}' 'System.IsPinnedToNameSpaceTree' 0 'DWord'
@@ -1023,9 +1084,10 @@ function Invoke-DebloatWizard([switch]$Auto) {
         $applied += 'QoLUI'
     }
 
-    # 11. Disable Mouse Acceleration (Custom Debloat only — skipped in Auto to preserve touchpad feel)
-    if (-not $autoMode) {
-        Write-Host "`n  [11/11] Disable Mouse Acceleration (1:1 Raw Pointer)" -ForegroundColor Cyan
+    # 11. Disable Mouse Acceleration (Custom Debloat only — skipped in Auto/Productivity to preserve touchpad feel)
+    if (-not $autoMode -and -not $prodMode) {
+        $stepNum++
+        Write-Host "`n  [$stepNum/$totalSteps] Disable Mouse Acceleration (1:1 Raw Pointer)" -ForegroundColor Cyan
         Write-Host "          Disables Windows 'Enhance pointer precision' (recommended for external gaming mice)." -ForegroundColor Gray
         if (Read-YesNo "Disable Mouse Acceleration?") {
             Set-RegValue 'HKCU:\Control Panel\Mouse' 'MouseSpeed' '0' 'String'
@@ -1039,7 +1101,7 @@ function Invoke-DebloatWizard([switch]$Auto) {
     Write-Host ""
     if ($applied.Count -gt 0) {
         $summary = $applied -join ', '
-        $modeTag = if ($autoMode) { 'AUTO' } else { 'CUSTOM' }
+        $modeTag = if ($autoMode) { 'AUTO' } elseif ($prodMode) { 'PROD' } else { 'CUSTOM' }
         Write-Log "DEBLOAT ($modeTag) | Applied: $summary"
         Write-Host "  [OK] Debloat completed ($($applied.Count) item(s) applied: $summary)." -ForegroundColor Green
         Write-Host "  Restart Windows (or Explorer) to see all UI changes take effect." -ForegroundColor Cyan
@@ -1406,7 +1468,7 @@ while ($true) {
     Write-Host "      (keeps battery savings on DC; preserves VBS/HVCI for anti-cheats)." -ForegroundColor Gray
     Write-Host ""
     Write-Host "  [3] " -ForegroundColor Yellow -NoNewline
-    Write-Host "Windows 11 Debloat (Automatic or Custom — WinUtil-based)" -ForegroundColor White
+    Write-Host "Windows 11 Debloat (Productivity, Automatic or Custom — WinUtil-based)" -ForegroundColor White
     Write-Host "      Telemetry, Activity History, Location, Consumer Features, Copilot/AI," -ForegroundColor Gray
     Write-Host "      Bing Search, Widgets, Edge, AppX Bloatware, QoL UI & Mouse Accel." -ForegroundColor Gray
     Write-Host ""
@@ -1426,7 +1488,7 @@ while ($true) {
     Write-Host ""
 
     $menuPrompt = if ($state.IsInstalled) { "Choose an option [1 / 2 / 3 / 4 / 5 / 0]" } else { "Choose an option [1 / 2 / 3 / 4 / 0]" }
-    $suiteChoice = Read-Host $menuPrompt
+    $suiteChoice = (Read-Host $menuPrompt).Trim()
 
     if ($suiteChoice -eq '0') {
         break
@@ -1490,7 +1552,7 @@ while ($true) {
     Write-Host "Back to Main Menu" -ForegroundColor Gray
     Write-Host ""
 
-    $modeChoice = Read-Host "Choose logon mode [1 / 2 / 0]"
+    $modeChoice = (Read-Host "Choose logon mode [1 / 2 / 0]").Trim()
     if ($modeChoice -notin @('1','2')) {
         continue
     }
