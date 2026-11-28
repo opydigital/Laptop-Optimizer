@@ -29,6 +29,7 @@ Before any tweak is applied on the first run:
 | `HKCU\Control Panel\Desktop\WaitToKillAppTimeout` | `5000` (SZ) | Waits up to 5 seconds before terminating apps during shutdown. |
 | `HKLM\SYSTEM\CurrentControlSet\Control\WaitToKillServiceTimeout` | `3000` (SZ) | Reduces service shutdown wait timeout to 3 seconds. |
 | `fsutil behavior set disablelastaccess` | `1` | Disables NTFS last-access timestamp writes to reduce disk metadata I/O. |
+| `fsutil behavior set disable8dot3` | `1` | Disables 8.3 short-name creation on all volumes to reduce NTFS metadata overhead. Note: very old 16-bit installers that rely on short names may be affected (reversible). |
 | `HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy\LetAppsRunInBackground` | `2` (DWORD) | Policy to restrict legacy background UWP apps. |
 | `HKLM\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization\DODownloadMode` | `0` (DWORD) | Disables Windows Update P2P sharing (HTTP only, saves bandwidth and battery). |
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\SilentInstalledAppsEnabled` | `0` (DWORD) | Prevents silent installation of promoted apps. |
@@ -47,6 +48,9 @@ Before any tweak is applied on the first run:
 ---
 
 ## 3. Conditional Tweaks
+
+### RAM >= 8 GB
+- `fsutil behavior set memoryusage 2` — increases the NTFS paged-pool memory cache for faster file operations. Restricted to `>= 8 GB` so low-RAM systems keep headroom for applications.
 
 ### RAM >= 16 GB (`KERN`)
 - `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\DisablePagingExecutive = 1` (DWORD)
@@ -72,13 +76,17 @@ Before any tweak is applied on the first run:
 
 ### Gaming Laptop Suite (`-Gaming` / Menu Option `[2]`)
 - `HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\HwSchMode = 2` (enables Hardware-Accelerated GPU Scheduling / HAGS).
-- `HKCU\Software\Microsoft\GameBar\AutoGameModeEnabled = 1` (ensures Windows Game Mode is enabled).
-- `HKCU\System\GameConfigStore\GameDVR_Enabled = 0` and `HKLM\SOFTWARE\Policies\Microsoft\Windows\GameDVR\AllowGameDVR = 0` (disables background Game DVR recording without removing Game Bar).
+- `HKCU\Software\Microsoft\GameBar\AutoGameModeEnabled = 1` and `AllowAutoGameMode = 1` (ensures Windows Game Mode is enabled), `ShowStartupPanel = 0` (hides the Game Bar startup panel).
+- `HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR\AppCaptureEnabled = 0`, `HKCU\System\GameConfigStore\GameDVR_Enabled = 0` and `HKLM\SOFTWARE\Policies\Microsoft\Windows\GameDVR\AllowGameDVR = 0` (disables background Game DVR recording / AppCapture without removing Game Bar).
+- `HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Scan\AvgCPULoadFactor = 15` (caps Windows Defender background **scan** CPU usage at 15%; real-time protection stays fully active).
 - `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile`:
   - `NetworkThrottlingIndex = 0xffffffff` (disables multimedia network packet throttling).
   - `SystemResponsiveness = 10` (reduces background reservation while keeping audio stable).
 - `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games`:
   - `GPU Priority = 8`, `Priority = 6`, `Scheduling Category = High`, `SFIO Priority = High`.
+- **Conditional NVIDIA telemetry disable** (only when an NVIDIA/GeForce/RTX/GTX dGPU is detected): `HKLM\SOFTWARE\NVIDIA Corporation\NvControlPanel2\Client\OptInOrOutPreference = 0` and `HKLM\SOFTWARE\NVIDIA Corporation\Global\FTS\EnableRID44231 / EnableRID64640 / EnableRID66610 = 0` (GPU power management is left untouched to preserve laptop battery life).
+- **Wired Ethernet only**: `Set-NetAdapterAdvancedProperty` sets `*EEE = 0` and `EnableGreenEthernet = 0` on physical `802.3` adapters (excluding Wi-Fi/Wireless/Bluetooth) to reduce ping jitter; Wi-Fi power savings are preserved for battery life.
+- Service `WSearch` set to `demand` (manual) + stopped to prevent indexing spikes during gameplay.
 - AC (plugged-in) power tuning via `powercfg`:
   - `PROCTHROTTLEMAX = 100` (full Turbo Boost on AC; DC battery limit `99` preserved).
   - `SUB_PCIEXPRESS ASPM = 0` (disables PCIe Link State Power Management on AC to prevent dGPU micro-stutters).
@@ -100,7 +108,7 @@ Before any tweak is applied on the first run:
 
 ## 5. Interactive Windows 11 Debloat Wizard (`[3]` / `-Debloat`)
 
-Based on [ChrisTitusTech/winutil](https://github.com/ChrisTitusTech/winutil), the interactive wizard prompts `[Y/N]` individually for each item (after ensuring the mandatory first-run System Restore point and registry backups):
+Based on [ChrisTitusTech/winutil](https://github.com/ChrisTitusTech/winutil). A submenu offers **`[1]` Automatic Debloat** (applies all 10 safe tweaks below in one step) or **`[2]` Custom Debloat** (step-by-step `[Y/N]` prompt across 11 items, including the optional Mouse Acceleration tweak). Both modes run only after ensuring the mandatory first-run System Restore point and registry backups:
 
 1. **Telemetry & Diagnostics**: `AllowTelemetry = 0`, `AdvertisingInfo\Enabled = 0`, `TailoredExperiencesWithDiagnosticDataEnabled = 0`, `OnlineSpeechPrivacy\HasAccepted = 0`, `Input\TIPC\Enabled = 0`, `RestrictImplicitInkCollection/TextCollection = 1`, `Start_TrackProgs = 0`, `NumberOfSIUFInPeriod = 0`, disables `DiagTrack` and `WerSvc`.
 2. **Activity History**: `EnableActivityFeed = 0`, `PublishUserActivities = 0`, `UploadUserActivities = 0`.
@@ -112,14 +120,20 @@ Based on [ChrisTitusTech/winutil](https://github.com/ChrisTitusTech/winutil), th
 8. **Microsoft Edge Debloat** *(keeps Edge installed)*: disables Edge telemetry, Shopping Assistant, Rewards, Collections, First-Run Experience, and desktop shortcut creation via official `HKLM\SOFTWARE\Policies\Microsoft\Edge` policies.
 9. **Remove Pre-Installed Bloatware (AppX)**: removes Clipchamp, Bing News/Weather/Search, Solitaire, People, GetHelp, Tips, FeedbackHub, PowerAutomateDesktop, and QuickAssist (preserves Store, Copilot / Microsoft 365 Copilot, Calculator, Photos, Terminal, Xbox & Gaming Services).
 10. **Quality-of-Life UI Tweaks**: enables `End Task` on taskbar right-click (`TaskbarEndTask = 1`) and sets File Explorer to open to **This PC** (`LaunchTo = 1`) while unpinning Home & Gallery.
+11. **Disable Mouse Acceleration** *(Custom Debloat only — skipped in Automatic to preserve laptop touchpad feel)*: `HKCU\Control Panel\Mouse\MouseSpeed = 0`, `MouseThreshold1 = 0`, `MouseThreshold2 = 0` (disables "Enhance pointer precision" for 1:1 raw pointer input, recommended for external gaming mice).
 
 ---
 
 ## 6. Rollback (`-Revert`) & Full Uninstall (`-Uninstall`)
 
-Running `.\RUNME.bat -Uninstall` (or choosing `[4]` in the menu when already installed):
+Running `.\RUNME.bat -Uninstall` (or choosing `[5]` in the menu when already installed):
 1. Stops and unregisters `Opydigital_LaptopOptimizer`.
-2. Re-imports every `.reg` backup saved in `backup_tweaks/` (including service configurations for `DiagTrack`, `SysMain`, and `WSearch`).
-3. Removes added override values (`WaitToKillServiceTimeout`, `StartupDelayInMSec`, `LetAppsRunInBackground`, `DODownloadMode`).
-4. Restores NTFS `disablelastaccess` to `2` (System Managed) and battery `PROCTHROTTLEMAX` to `100`.
-5. Deletes `%ProgramFiles%\Opydigital\LaptopOptimizer\` cleanly.
+2. Re-imports every `.reg` backup saved in `backup_tweaks/` (including service configurations for `DiagTrack`, `SysMain`, `WSearch`, `WerSvc`, and `lfsvc`).
+3. Removes added override values and debloat policies (`WaitToKillServiceTimeout`, `StartupDelayInMSec`, `LetAppsRunInBackground`, `DODownloadMode`, GameDVR/Defender/NVIDIA/Copilot/AI/Edge policies, Bing Search, Widgets, and QoL UI overrides).
+4. Restores NTFS behavior (`disablelastaccess = 2` System Managed, `disable8dot3 = 2` per-volume default, `memoryusage = 1`), battery `PROCTHROTTLEMAX` to `100`, AC PCIe ASPM and USB Selective Suspend to `1` (enabled), and re-enables Ethernet EEE / Green Ethernet on wired adapters.
+5. Re-enables the disabled telemetry/maintenance scheduled tasks.
+6. Deletes `%ProgramFiles%\Opydigital\LaptopOptimizer\` cleanly.
+
+> **Notes:**
+> - AppX bloatware removal (Debloat item 9) is **not reversible** by `-Revert`/`-Uninstall`; removed apps can be reinstalled manually from the Microsoft Store.
+> - `-Revert` alone restores settings but does **not** remove the scheduled task — use `-Uninstall` (or `-UninstallTask`) to stop the on-boot re-application as well.

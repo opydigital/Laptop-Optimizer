@@ -60,7 +60,7 @@ For a complete technical breakdown of every registry key, service, and command, 
 ### Option A — One-Click Launcher (Recommended)
 
 1. Download `RUNME.bat` and `LaptopOptimizer.ps1` into the same folder (or clone the repository).
-2. **Double-click `RUNME.bat`** — it opens maximized, automatically requests UAC elevation, shows your hardware & install status, and lets you choose **`[1]` Standard Laptop**, **`[2]` Gaming Laptop**, **`[3]` Windows 11 Debloat Wizard**, or **`[4]` Uninstall & Revert** (when already installed).
+2. **Double-click `RUNME.bat`** — it opens maximized, automatically requests UAC elevation, shows your hardware & install status, and lets you choose **`[1]` Standard Laptop**, **`[2]` Gaming Laptop**, **`[3]` Windows 11 Debloat Wizard**, **`[4]` Clean RAM Standby Cache & Temp Files**, or **`[5]` Uninstall & Revert** (when already installed).
 
 ### Option B — PowerShell CLI
 
