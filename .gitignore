@@ -4,3 +4,6 @@ tweaks_log.txt
 priority_exclusions.txt
 *.log
 *.reg
+
+# Local audit package (session data - never publish)
+audit/
