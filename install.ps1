@@ -1,4 +1,4 @@
-﻿# Opydigital - Laptop Optimizer web installer (iex-safe bootstrap)
+# Opydigital - Laptop Optimizer web installer (iex-safe bootstrap)
 # Usage:
 #   irm https://github.com/opydigital/Laptop-Optimizer/releases/latest/download/install.ps1 | iex
 # Downloads the latest release assets, verifies SHA256 checksums, and launches the optimizer

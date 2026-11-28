@@ -63,3 +63,14 @@ jobs:
       - name: Web installer download + checksum test
         run: |
           .\install.ps1 -DownloadOnly
+
+      - name: Web installer irm-to-iex string check
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $s = Invoke-RestMethod -Uri 'https://github.com/opydigital/Laptop-Optimizer/releases/latest/download/install.ps1' -Headers @{ 'Cache-Control' = 'no-cache' }
+          if ([int][char]$s[0] -ne 35) {
+            Write-Host 'FAIL: installer string must start with # (BOM/encoding regression)'
+            exit 1
+          }
+          $safe = $s -replace 'Invoke-OpyWebInstall -DownloadOnly:\$DownloadOnly', 'Invoke-OpyWebInstall -DownloadOnly'
+          Invoke-Expression $safe

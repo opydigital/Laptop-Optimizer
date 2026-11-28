@@ -9,6 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - **One-liner web installer**: `irm https://github.com/opydigital/Laptop-Optimizer/releases/latest/download/install.ps1 | iex` — session-safe (iex-safe) bootstrap that downloads the latest release assets, verifies SHA256 checksums (`SHA256SUMS.txt`), and launches the optimizer. Releases now ship `install.ps1` and `SHA256SUMS.txt` alongside the script and launcher; CI validates the download + checksum path end-to-end.
 
+### Fixed
+- Web installer bootstrap saved as UTF-8 **without BOM** (pure ASCII): eliminates the spurious `iex-safe` / `param` "not recognized" errors when running the one-liner in Windows PowerShell 5.1 (`irm` decodes charset-less GitHub assets as Latin-1, turning a BOM into literal characters that break the first comment line and the `param` block). CI now also validates the exact `irm`-to-`iex` string path.
+
 ## [1.0.6] - 2026-11-28
 
 ### Added
