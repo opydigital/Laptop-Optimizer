@@ -6,9 +6,11 @@ Every item must follow the project rules in [CONTRIBUTING.md](CONTRIBUTING.md): 
 
 ---
 
-## Planned — Minor Updates (no version change)
+## Implemented — Minor Updates (no version change)
 
-### 1. Classic Right-Click Context Menu
+Both items below shipped as Debloat wizard items **12** and **13** (included in Automatic and Custom; Productivity unchanged), with no `$AppVersion` bump.
+
+### 1. Classic Right-Click Context Menu ✅
 
 Restore the full classic (Windows 10-style) right-click context menu on Windows 11, removing the need for "Show more options".
 
@@ -16,7 +18,7 @@ Restore the full classic (Windows 10-style) right-click context menu on Windows 
 - **Rollback**: delete the CLSID key and restart Explorer — the modern Windows 11 menu returns.
 - **Scope**: per-user (HKCU), no admin required for the registry change itself; fits the Debloat / QoL UI category.
 
-### 2. "Open PowerShell / CMD Here" Context Menu Entries
+### 2. "Open PowerShell / CMD Here" Context Menu Entries ✅
 
 Add three shortcuts to the folder background right-click menu:
 
@@ -26,13 +28,13 @@ Add three shortcuts to the folder background right-click menu:
 | **Open CMD here** | Opens Command Prompt in the current folder |
 | **Open CMD as administrator** | Opens an elevated Command Prompt in the current folder (UAC prompt) |
 
-- **How**: register shell verbs under `HKCR\Directory\Background\shell` (and `HKCR\Directory\shell` / `HKCR\Drive\shell` for folder/drive right-click), with `command` subkeys pointing to `powershell.exe` / `cmd.exe`; the admin entry uses the `runas` verb (`HasLUAShield` icon marker).
-- **Rollback**: delete only the verb keys created by the script, preserving any pre-existing entries.
+- **How**: register per-user shell verbs under `HKCU\Software\Classes\Directory\Background\shell` (and `...\Directory\shell` / `...\Drive\shell` for folder/drive right-click), with `command` subkeys pointing to `powershell.exe` / `cmd.exe`; the admin entry uses the `runas` verb (`HasLUAShield` icon marker).
+- **Rollback**: delete the script-created verb keys; a pre-existing `runas` verb is exported to `backup_tweaks/ShellRunas_<location>.reg` before first apply and restored faithfully (a deletion sentinel is recorded when it was absent).
 - **Scope**: pairs naturally with item 1 (classic menu), but each entry works independently of it.
 
 ---
 
 ## Notes
 
-- Both items are additive QoL tweaks — no changes to the existing optimization suites, hardware decision matrix, or anti-cheat-safe behavior.
-- When implemented: update `docs/TWEAKS.md` and add a `CHANGELOG.md` entry under the current version (no new version section).
+- Both items are additive QoL tweaks — no changes to the Standard/Gaming optimization suites, hardware decision matrix, or anti-cheat-safe behavior.
+- Done: documented in `docs/TWEAKS.md` (items 12–13) and `CHANGELOG.md` under the current version (no new version section); covered by Pester tests.

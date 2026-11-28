@@ -423,6 +423,15 @@ function Invoke-Revert {
         try { $orig = Get-Content -Path $origFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch {}
     }
 
+    # Debloat items 12-13: remove script-created context-menu verbs and the classic-menu CLSID.
+    # A pre-existing 'runas' verb is restored by the .reg import below (exported before first apply).
+    foreach ($sub in @('Directory\Background\shell', 'Directory\shell', 'Drive\shell')) {
+        foreach ($verb in @('OpyPowerShellHere', 'OpyCmdHere', 'runas')) {
+            & reg.exe delete "HKCU\Software\Classes\$sub\$verb" /f 2>&1 | Out-Null
+        }
+    }
+    & reg.exe delete "HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}" /f 2>&1 | Out-Null
+
     if (Test-Path $BackupDir) {
         Get-ChildItem -Path $BackupDir -Filter '*.reg' | ForEach-Object {
             & reg.exe import $_.FullName 2>&1 | Out-Null
@@ -821,6 +830,48 @@ function Prompt-PostAction {
     }
 }
 
+function Apply-ClassicContextMenu([string]$ClassesRoot = 'HKCU:\Software\Classes') {
+    # An empty InprocServer32 default value disables the Win11 compact menu, restoring the full classic one
+    $key = Join-Path $ClassesRoot 'CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32'
+    Set-RegValue $key '(default)' '' 'String'
+}
+
+function Apply-ShellContextMenuEntries([string]$ClassesRoot = 'HKCU:\Software\Classes', [string]$BackupPath = $BackupDir) {
+    $locations = @(
+        @{ Sub = 'Directory\Background\shell'; Param = '%V'; Tag = 'Background' },
+        @{ Sub = 'Directory\shell';            Param = '%1'; Tag = 'Directory' },
+        @{ Sub = 'Drive\shell';                Param = '%1'; Tag = 'Drive' }
+    )
+    $nativeRoot = $ClassesRoot -replace ':\\', '\'
+    foreach ($loc in $locations) {
+        $shellKey = Join-Path $ClassesRoot $loc.Sub
+        $psKey    = Join-Path $shellKey 'OpyPowerShellHere'
+        $cmdKey   = Join-Path $shellKey 'OpyCmdHere'
+        $admKey   = Join-Path $shellKey 'runas'
+
+        Set-RegValue $psKey '(default)' 'Open PowerShell here' 'String'
+        Set-RegValue (Join-Path $psKey 'command') '(default)' "powershell.exe -NoExit -Command `"Set-Location -LiteralPath '$($loc.Param)'`"" 'String'
+        Set-RegValue $cmdKey '(default)' 'Open CMD here' 'String'
+        Set-RegValue (Join-Path $cmdKey 'command') '(default)' "cmd.exe /s /k pushd `"$($loc.Param)`"" 'String'
+
+        # Preserve any pre-existing 'runas' verb once; a deletion sentinel records that it was absent
+        $runasBackup = Join-Path $BackupPath "ShellRunas_$($loc.Tag).reg"
+        if (-not (Test-Path $runasBackup)) {
+            if (-not (Test-Path $BackupPath)) { New-Item -Path $BackupPath -ItemType Directory -Force | Out-Null }
+            if (Test-Path $admKey) {
+                & reg.exe export "$nativeRoot\$($loc.Sub)\runas" $runasBackup /y 2>&1 | Out-Null
+            } else {
+                @('Windows Registry Editor Version 5.00', '', "[-$nativeRoot\$($loc.Sub)\runas]") |
+                    Set-Content -Path $runasBackup -Encoding Unicode
+            }
+        }
+
+        Set-RegValue $admKey '(default)' 'Open CMD as administrator' 'String'
+        Set-RegValue $admKey 'HasLUAShield' '' 'String'
+        Set-RegValue (Join-Path $admKey 'command') '(default)' "cmd.exe /s /k pushd `"$($loc.Param)`"" 'String'
+    }
+}
+
 function Invoke-DebloatWizard([switch]$Auto, [switch]$Productivity) {
     $autoMode = [bool]$Auto
     $prodMode = [bool]$Productivity
@@ -834,15 +885,15 @@ function Invoke-DebloatWizard([switch]$Auto, [switch]$Productivity) {
         Write-Host "      Activity History, UI tweaks & mouse settings untouched." -ForegroundColor Gray
         Write-Host ""
         Write-Host "  [2] " -ForegroundColor Cyan -NoNewline
-        Write-Host "Automatic Debloat (Applies all 10 safe tweaks)" -ForegroundColor White
+        Write-Host "Automatic Debloat (Applies all 12 safe tweaks)" -ForegroundColor White
         Write-Host "      Applies Telemetry, Activity History, Location, Consumer Features," -ForegroundColor Gray
         Write-Host "      Copilot/AI policies, Bing Search, Widgets, Edge Debloat, AppX" -ForegroundColor Gray
-        Write-Host "      bloatware removal, and Quality-of-Life UI tweaks in one step." -ForegroundColor Gray
+        Write-Host "      bloatware removal, QoL UI, Classic Context Menu & Shell Entries." -ForegroundColor Gray
         Write-Host ""
         Write-Host "  [3] " -ForegroundColor Yellow -NoNewline
         Write-Host "Custom Debloat (Step-by-Step [Y/N])" -ForegroundColor White
-        Write-Host "      Prompts individually for each of the 11 categories so you choose" -ForegroundColor Gray
-        Write-Host "      exactly what to disable or keep (incl. Copilot & Mouse Accel)." -ForegroundColor Gray
+        Write-Host "      Prompts individually for each of the 13 categories so you choose" -ForegroundColor Gray
+        Write-Host "      exactly what to disable or keep (incl. Copilot, Mouse Accel & Context Menu)." -ForegroundColor Gray
         Write-Host ""
         Write-Host "  [0] " -ForegroundColor DarkGray -NoNewline
         Write-Host "Back to Main Menu" -ForegroundColor Gray
@@ -868,7 +919,7 @@ function Invoke-DebloatWizard([switch]$Auto, [switch]$Productivity) {
     Write-Section $(if ($autoMode) { "AUTOMATIC DEBLOAT" } elseif ($prodMode) { "PRODUCTIVITY DEBLOAT (LIGHTWEIGHT)" } else { "CUSTOM DEBLOAT SELECTION" })
 
     $applied = @()
-    $totalSteps = if ($autoMode) { 10 } elseif ($prodMode) { 6 } else { 11 }
+    $totalSteps = if ($autoMode) { 12 } elseif ($prodMode) { 6 } else { 13 }
     $stepNum = 0
     # Productivity profile: lightweight everyday set (Telemetry, Location, Consumer, Bing, Widgets, AppX)
     $prodItems = @(1, 3, 4, 6, 7, 9)
@@ -1096,6 +1147,34 @@ function Invoke-DebloatWizard([switch]$Auto, [switch]$Productivity) {
             Write-Host "          [OK] Mouse acceleration disabled." -ForegroundColor Green
             $applied += 'MouseAccelOff'
         }
+    }
+
+    # 12. Classic Right-Click Context Menu (full Windows 10-style menu on Windows 11)
+    $inProfile = (-not $prodMode) -or ($prodItems -contains 12)
+    if ($inProfile) {
+        $stepNum++
+        Write-Host "`n  [$stepNum/$totalSteps] Classic Right-Click Context Menu" -ForegroundColor Cyan
+        Write-Host "          Restores the full classic right-click menu (no 'Show more options' step)." -ForegroundColor Gray
+    }
+    $doItem = if ($autoMode) { $true } elseif ($prodMode) { $inProfile } else { Read-YesNo "Restore classic right-click context menu?" }
+    if ($doItem) {
+        Apply-ClassicContextMenu
+        Write-Host "         [OK] Classic context menu enabled (restart Explorer or Windows to apply)." -ForegroundColor Green
+        $applied += 'ClassicContextMenu'
+    }
+
+    # 13. Open PowerShell / CMD Here context menu entries
+    $inProfile = (-not $prodMode) -or ($prodItems -contains 13)
+    if ($inProfile) {
+        $stepNum++
+        Write-Host "`n  [$stepNum/$totalSteps] Open PowerShell / CMD Here (Context Menu)" -ForegroundColor Cyan
+        Write-Host "          Adds 'Open PowerShell here', 'Open CMD here' and 'Open CMD as administrator'." -ForegroundColor Gray
+    }
+    $doItem = if ($autoMode) { $true } elseif ($prodMode) { $inProfile } else { Read-YesNo "Add Open PowerShell/CMD here context menu entries?" }
+    if ($doItem) {
+        Apply-ShellContextMenuEntries
+        Write-Host "         [OK] Context menu entries added." -ForegroundColor Green
+        $applied += 'ShellEntries'
     }
 
     Write-Host ""
@@ -1470,7 +1549,7 @@ while ($true) {
     Write-Host "  [3] " -ForegroundColor Yellow -NoNewline
     Write-Host "Windows 11 Debloat (Productivity, Automatic or Custom — WinUtil-based)" -ForegroundColor White
     Write-Host "      Telemetry, Activity History, Location, Consumer Features, Copilot/AI," -ForegroundColor Gray
-    Write-Host "      Bing Search, Widgets, Edge, AppX Bloatware, QoL UI & Mouse Accel." -ForegroundColor Gray
+    Write-Host "      Bing Search, Widgets, Edge, AppX Bloatware, QoL UI, Mouse Accel & Context Menu." -ForegroundColor Gray
     Write-Host ""
     Write-Host "  [4] " -ForegroundColor Blue -NoNewline
     Write-Host "Clean RAM Standby Cache & Temp Files" -ForegroundColor White

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 - **One-liner web installer**: `irm https://github.com/opydigital/Laptop-Optimizer/releases/latest/download/install.ps1 | iex` — session-safe (iex-safe) bootstrap that downloads the latest release assets, verifies SHA256 checksums (`SHA256SUMS.txt`), and launches the optimizer. Releases now ship `install.ps1` and `SHA256SUMS.txt` alongside the script and launcher; CI validates the download + checksum path end-to-end.
+- **Classic Right-Click Context Menu & Open PowerShell/CMD Here entries** (Debloat items 12–13, included in Automatic and Custom; Productivity unchanged): restores the full Windows 10-style right-click menu on Windows 11 via the `{86ca1aa0-…}\InprocServer32` CLSID, and adds "Open PowerShell here", "Open CMD here" and "Open CMD as administrator" shell verbs under `HKCU\Software\Classes` (folder background, folder and drive). Fully reversible — a pre-existing `runas` verb is backed up and restored faithfully. Minor update, no version change.
 
 ### Fixed
 - Web installer bootstrap saved as UTF-8 **without BOM** (pure ASCII): eliminates the spurious `iex-safe` / `param` "not recognized" errors when running the one-liner in Windows PowerShell 5.1 (`irm` decodes charset-less GitHub assets as Latin-1, turning a BOM into literal characters that break the first comment line and the `param` block). CI now also validates the exact `irm`-to-`iex` string path.

@@ -121,3 +121,71 @@ Describe 'Get-HardwareProfile' {
         $hw.PSObject.Properties.Name | Should -Contain 'SSDOpt'
     }
 }
+
+Describe 'Context menu tweaks (Debloat items 12-13)' {
+    BeforeEach {
+        $script:ClassesRoot = Join-Path 'HKCU:\Software\Classes' ("OpyOptTest_" + [guid]::NewGuid().ToString('N'))
+        $script:ShellBackup = Join-Path $script:TestRoot ("shell_" + [guid]::NewGuid().ToString('N'))
+    }
+    AfterEach {
+        if ($script:ClassesRoot -and (Test-Path $script:ClassesRoot)) {
+            Remove-Item -Path $script:ClassesRoot -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if ($script:ShellBackup -and (Test-Path $script:ShellBackup)) {
+            Remove-Item -Path $script:ShellBackup -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'Apply-ClassicContextMenu creates an empty InprocServer32 default value' {
+        Apply-ClassicContextMenu -ClassesRoot $script:ClassesRoot
+        $key = Join-Path $script:ClassesRoot 'CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32'
+        Test-Path $key | Should -BeTrue
+        (Get-ItemProperty -Path $key -Name '(default)').'(default)' | Should -Be ''
+    }
+
+    It 'Apply-ShellContextMenuEntries creates all three verbs in each location' {
+        Apply-ShellContextMenuEntries -ClassesRoot $script:ClassesRoot -BackupPath $script:ShellBackup
+        foreach ($sub in @('Directory\Background\shell', 'Directory\shell', 'Drive\shell')) {
+            $shellKey = Join-Path $script:ClassesRoot $sub
+            (Get-ItemProperty -Path (Join-Path $shellKey 'OpyPowerShellHere') -Name '(default)').'(default)' | Should -Be 'Open PowerShell here'
+            (Get-ItemProperty -Path (Join-Path $shellKey 'OpyCmdHere') -Name '(default)').'(default)' | Should -Be 'Open CMD here'
+            (Get-ItemProperty -Path (Join-Path $shellKey 'runas') -Name '(default)').'(default)' | Should -Be 'Open CMD as administrator'
+            (Get-ItemProperty -Path (Join-Path $shellKey 'runas') -Name 'HasLUAShield' -ErrorAction SilentlyContinue).HasLUAShield | Should -Be ''
+            (Get-ItemProperty -Path (Join-Path $shellKey 'OpyPowerShellHere\command') -Name '(default)').'(default)' | Should -Match 'powershell\.exe'
+            (Get-ItemProperty -Path (Join-Path $shellKey 'OpyCmdHere\command') -Name '(default)').'(default)' | Should -Match 'pushd'
+        }
+    }
+
+    It 'Uses %V for the folder background and %1 for folder/drive verbs' {
+        Apply-ShellContextMenuEntries -ClassesRoot $script:ClassesRoot -BackupPath $script:ShellBackup
+        $bg = (Get-ItemProperty -Path (Join-Path $script:ClassesRoot 'Directory\Background\shell\OpyCmdHere\command') -Name '(default)').'(default)'
+        $bg | Should -Match '%V'
+        $dir = (Get-ItemProperty -Path (Join-Path $script:ClassesRoot 'Directory\shell\OpyCmdHere\command') -Name '(default)').'(default)'
+        $dir | Should -Match '%1'
+    }
+
+    It 'Writes a deletion sentinel when no runas verb pre-exists' {
+        Apply-ShellContextMenuEntries -ClassesRoot $script:ClassesRoot -BackupPath $script:ShellBackup
+        $sentinel = Join-Path $script:ShellBackup 'ShellRunas_Background.reg'
+        Test-Path $sentinel | Should -BeTrue
+        Get-Content -Path $sentinel -Raw | Should -Match '\[-HKCU\\.*\\Directory\\Background\\shell\\runas\]'
+    }
+
+    It 'Backs up a pre-existing runas verb instead of silently losing it' {
+        $preKey = Join-Path $script:ClassesRoot 'Directory\Background\shell\runas'
+        New-Item -Path $preKey -Force | Out-Null
+        Set-ItemProperty -Path $preKey -Name '(default)' -Value 'My Existing Verb' -Type String
+        Apply-ShellContextMenuEntries -ClassesRoot $script:ClassesRoot -BackupPath $script:ShellBackup
+        $backup = Join-Path $script:ShellBackup 'ShellRunas_Background.reg'
+        Test-Path $backup | Should -BeTrue
+        Get-Content -Path $backup -Raw | Should -Match 'My Existing Verb'
+        (Get-ItemProperty -Path $preKey -Name '(default)').'(default)' | Should -Be 'Open CMD as administrator'
+    }
+
+    It 'Does not overwrite the runas backup on a second apply' {
+        Apply-ShellContextMenuEntries -ClassesRoot $script:ClassesRoot -BackupPath $script:ShellBackup
+        Apply-ShellContextMenuEntries -ClassesRoot $script:ClassesRoot -BackupPath $script:ShellBackup
+        $sentinel = Join-Path $script:ShellBackup 'ShellRunas_Background.reg'
+        Get-Content -Path $sentinel -Raw | Should -Match '\[-HKCU\\.*\\runas\]'
+    }
+}
