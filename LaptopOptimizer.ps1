@@ -355,6 +355,8 @@ function Backup-OriginalState {
 
 function Invoke-Revert {
     Write-Section "REVERTING SYSTEM CHANGES"
+    # Remove the logon task first, otherwise -BootApply would re-apply every tweak at next logon
+    Remove-OptimizerTasks
     if (Test-Path $BackupDir) {
         Get-ChildItem -Path $BackupDir -Filter '*.reg' | ForEach-Object {
             & reg.exe import $_.FullName 2>&1 | Out-Null
@@ -383,13 +385,35 @@ function Invoke-Revert {
     & reg.exe delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v EnableActivityFeed /f 2>&1 | Out-Null
     & reg.exe delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v PublishUserActivities /f 2>&1 | Out-Null
     & reg.exe delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v UploadUserActivities /f 2>&1 | Out-Null
-    & reg.exe delete "HKLM\SOFTWARE\Policies\Microsoft\Edge" /f 2>&1 | Out-Null
+    # Delete only the Edge policy values this script creates (never the whole key, which may hold pre-existing policies)
+    foreach ($edgeVal in @(
+        'BackgroundModeEnabled', 'StartupBoostEnabled',
+        'PersonalizationReportingEnabled', 'ShowRecommendationsEnabled', 'HideFirstRunExperience',
+        'UserFeedbackAllowed', 'ConfigureDoNotTrack', 'AlternateErrorPagesEnabled',
+        'EdgeCollectionsEnabled', 'EdgeShoppingAssistantEnabled', 'MicrosoftEdgeInsiderPromotionEnabled',
+        'ShowMicrosoftRewards', 'WebWidgetAllowed', 'DiagnosticData',
+        'EdgeAssetDeliveryServiceEnabled', 'WalletDonationEnabled', 'DefaultBrowserSettingsCampaignEnabled'
+    )) {
+        & reg.exe delete "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v $edgeVal /f 2>&1 | Out-Null
+    }
     & reg.exe delete "HKLM\SOFTWARE\Policies\Microsoft\EdgeUpdate" /v CreateDesktopShortcutDefault /f 2>&1 | Out-Null
     & reg.exe delete "HKCU\Software\Policies\Microsoft\Windows\Explorer" /v DisableSearchBoxSuggestions /f 2>&1 | Out-Null
     & reg.exe delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer" /v HideRecommendedSection /f 2>&1 | Out-Null
     & reg.exe delete "HKLM\SOFTWARE\Microsoft\PolicyManager\current\device\Start" /v HideRecommendedSection /f 2>&1 | Out-Null
     & reg.exe delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v SettingsPageVisibility /f 2>&1 | Out-Null
     & reg.exe delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection" /v AllowTelemetry /f 2>&1 | Out-Null
+    # Debloat item 1 (Telemetry & Diagnostics) HKCU overrides
+    & reg.exe delete "HKCU\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo" /v Enabled /f 2>&1 | Out-Null
+    & reg.exe delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Privacy" /v TailoredExperiencesWithDiagnosticDataEnabled /f 2>&1 | Out-Null
+    & reg.exe delete "HKCU\Software\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy" /v HasAccepted /f 2>&1 | Out-Null
+    & reg.exe delete "HKCU\Software\Microsoft\Input\TIPC" /v Enabled /f 2>&1 | Out-Null
+    & reg.exe delete "HKCU\Software\Microsoft\InputPersonalization" /v RestrictImplicitInkCollection /f 2>&1 | Out-Null
+    & reg.exe delete "HKCU\Software\Microsoft\InputPersonalization" /v RestrictImplicitTextCollection /f 2>&1 | Out-Null
+    & reg.exe delete "HKCU\Software\Microsoft\InputPersonalization\TrainedDataStore" /v HarvestContacts /f 2>&1 | Out-Null
+    & reg.exe delete "HKCU\Software\Microsoft\Personalization\Settings" /v AcceptedPrivacyPolicy /f 2>&1 | Out-Null
+    & reg.exe delete "HKCU\Software\Microsoft\Siuf\Rules" /v NumberOfSIUFInPeriod /f 2>&1 | Out-Null
+    # Debloat item 3 (Location Tracking) sensor override
+    & reg.exe delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Sensor\Overrides\{BFA794E4-F964-4FDB-90F6-51056BFE4B44}" /v SensorPermissionState /f 2>&1 | Out-Null
     & reg.exe delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Search" /v BingSearchEnabled /f 2>&1 | Out-Null
     & reg.exe delete "HKCU\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}" /f 2>&1 | Out-Null
     & reg.exe delete "HKCU\Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}" /f 2>&1 | Out-Null
@@ -1100,6 +1124,11 @@ public class Win32Focus {
 
 # ---------- Headless Boot / Logon Entry Point ----------
 if ($BootApply -or $PriorityLoop) {
+    # Safety net: never apply tweaks at logon without a restore point & backups on record
+    if (-not (Test-Path $RestoreMarker) -or -not (Test-Path $BackupDir)) {
+        Write-Log "BOOT_APPLY | ABORTED (no restore point/backup on record; run the optimizer interactively first)"
+        exit 1
+    }
     if ($BootApply) {
         $hwBoot = Get-HardwareProfile
         Apply-NativeTweaks -Hw $hwBoot -Quiet
@@ -1127,6 +1156,12 @@ if ($Uninstall)     { Invoke-Uninstall;     if ($Elevated -and -not $Silent) { R
 if ($Revert)        { Invoke-Revert;        Write-Log "REVERT | Completed."; if ($Elevated -and -not $Silent) { Read-Host "`nPress Enter to exit" }; exit 0 }
 if ($UninstallTask) { Remove-OptimizerTasks; if ($Elevated -and -not $Silent) { Read-Host "`nPress Enter to exit" }; exit 0 }
 if ($InstallTask -and -not $Silent) {
+    if (-not (Test-Path $InstalledScript) -or -not (Test-Path $RestoreMarker) -or -not (Test-Path $BackupDir)) {
+        Write-Host "  [!] -InstallTask requires an existing installation (restore point + backups)." -ForegroundColor Red
+        Write-Host "      Run the optimizer first (menu [1]/[2] or -Silent), then re-run -InstallTask." -ForegroundColor Yellow
+        if ($Elevated) { Read-Host "`nPress Enter to exit" }
+        exit 1
+    }
     Register-OptimizerTask -IncludeGaming ([bool]$Gaming) -IncludePriorityLoop $true
     if ($Elevated) { Read-Host "`nPress Enter to exit" }
     exit 0

@@ -91,8 +91,8 @@ For a complete technical breakdown of every registry key, service, and command, 
 | `-CleanRam` | Yes | Purges the Windows Standby RAM list (`ntdll.dll`) and cleans temporary files. |
 | `-Silent` | Yes | Applies Native On-Boot without prompts (combine with `-Gaming` and/or `-InstallTask`). |
 | `-Uninstall` | Yes | Removes the scheduled task, reverts all system settings, and deletes `%ProgramFiles%\Opydigital\LaptopOptimizer\`. |
-| `-Revert` | Yes | Restores all backed-up `.reg` files, service states, NTFS behavior, and power settings. |
-| `-InstallTask` | Yes | Registers `Opydigital_LaptopOptimizer` in Profile `[1]` mode (`-BootApply -PriorityLoop`). |
+| `-Revert` | Yes | Removes the scheduled task and restores all backed-up `.reg` files, service states, NTFS behavior, and power settings. |
+| `-InstallTask` | Yes | Registers `Opydigital_LaptopOptimizer` in Profile `[1]` mode (`-BootApply -PriorityLoop`). Requires an existing installation (restore point + backups). |
 | `-UninstallTask` | Yes | Removes the `Opydigital_LaptopOptimizer` scheduled task without reverting registry tweaks. |
 | `-BootApply` | Internal | Invoked automatically by Task Scheduler at logon to silently re-apply native tweaks and exit. |
 | `-PriorityLoop` | Internal | Invoked automatically by Task Scheduler in Profile `[1]` after `-BootApply`. |

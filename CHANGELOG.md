@@ -4,6 +4,14 @@ All notable changes to **Opydigital - Laptop Optimizer** will be documented in t
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+- `-Revert` now removes the `Opydigital_LaptopOptimizer` scheduled task, so reverted tweaks are no longer silently re-applied at the next logon.
+- `-InstallTask` refuses to register the logon task without an existing installation (installed script + restore point marker + backups); the `-BootApply` / `-PriorityLoop` entry point also aborts if the restore point marker or backups are missing.
+- Rollback no longer deletes the entire `HKLM\SOFTWARE\Policies\Microsoft\Edge` key — only the policy values created by the script are removed, preserving pre-existing Edge policies.
+- Completed rollback of Debloat item 1 (Telemetry HKCU overrides: Advertising ID, Tailored Experiences, Online Speech Privacy, TIPC, Input Personalization, privacy policy acceptance, SIUF) and item 3 (sensor override `SensorPermissionState`).
+
 ## [1.0.4] - 2026-11-27
 
 ### Added

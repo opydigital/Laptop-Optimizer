@@ -103,6 +103,7 @@ Before any tweak is applied on the first run:
   - **Profile `[2]` — Native On-Boot Only (Competitive Gamers)**: runs `-BootApply` once at logon to re-verify/re-apply native registry, service, NTFS, and battery power tweaks (in case Windows Updates or OEM utilities reset them), then exits immediately (`exit 0`). No background PowerShell process remains running.
   - **Profile `[1]` — Standard + Background Priority Loop**: runs `-BootApply -PriorityLoop`. After re-applying native tweaks, it polls `GetForegroundWindow()` every 2 seconds and boosts the active non-excluded process to `AboveNormal`, while **automatically pausing** whenever `SHQueryUserNotificationState` reports a fullscreen Direct3D app (`QUNS_BUSY` / `QUNS_RUNNING_D3D_FULL_SCREEN`) or an active kernel anti-cheat (`vgc`, `EasyAntiCheat`, `EasyAntiCheat_EOS`, `BEService`, `BEDaisy`, `FACEIT`, `EAAntiCheat`, `xhunter1`, `HoYoKProtect`) is detected.
 - Switching between Profile `[1]` and `[2]` cleanly replaces the existing task.
+- `-InstallTask` requires an existing installation (installed script + restore point marker + backups) and refuses to register the task otherwise. As a safety net, the `-BootApply` / `-PriorityLoop` entry point aborts without applying anything if the restore point marker or backup directory is missing.
 
 ---
 
@@ -126,8 +127,8 @@ Based on [ChrisTitusTech/winutil](https://github.com/ChrisTitusTech/winutil). A 
 
 ## 6. Rollback (`-Revert`) & Full Uninstall (`-Uninstall`)
 
-Running `.\RUNME.bat -Uninstall` (or choosing `[5]` in the menu when already installed):
-1. Stops and unregisters `Opydigital_LaptopOptimizer`.
+Running `.\RUNME.bat -Uninstall` (or choosing `[5]` in the menu when already installed). `-Revert` performs the same restore **and** task removal, but keeps the installation folder and backups:
+1. Stops and unregisters `Opydigital_LaptopOptimizer` (both `-Uninstall` and `-Revert`), so reverted tweaks are not re-applied at the next logon.
 2. Re-imports every `.reg` backup saved in `backup_tweaks/` (including service configurations for `DiagTrack`, `SysMain`, `WSearch`, `WerSvc`, and `lfsvc`).
 3. Removes added override values and debloat policies (`WaitToKillServiceTimeout`, `StartupDelayInMSec`, `LetAppsRunInBackground`, `DODownloadMode`, GameDVR/Defender/NVIDIA/Copilot/AI/Edge policies, Bing Search, Widgets, and QoL UI overrides).
 4. Restores NTFS behavior (`disablelastaccess = 2` System Managed, `disable8dot3 = 2` per-volume default, `memoryusage = 1`), battery `PROCTHROTTLEMAX` to `100`, AC PCIe ASPM and USB Selective Suspend to `1` (enabled), and re-enables Ethernet EEE / Green Ethernet on wired adapters.
@@ -136,4 +137,4 @@ Running `.\RUNME.bat -Uninstall` (or choosing `[5]` in the menu when already ins
 
 > **Notes:**
 > - AppX bloatware removal (Debloat item 9) is **not reversible** by `-Revert`/`-Uninstall`; removed apps can be reinstalled manually from the Microsoft Store.
-> - `-Revert` alone restores settings but does **not** remove the scheduled task — use `-Uninstall` (or `-UninstallTask`) to stop the on-boot re-application as well.
+> - `-Revert` also removes the scheduled task; only `-Uninstall` additionally deletes the installation folder and backups.
