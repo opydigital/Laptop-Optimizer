@@ -122,7 +122,7 @@ Describe 'Get-HardwareProfile' {
     }
 }
 
-Describe 'Context menu tweaks (Debloat items 12-13)' {
+Describe 'Context menu tweaks (classic menu + PowerShell/CMD here)' {
     BeforeEach {
         $script:ClassesRoot = Join-Path 'HKCU:\Software\Classes' ("OpyOptTest_" + [guid]::NewGuid().ToString('N'))
         $script:ShellBackup = Join-Path $script:TestRoot ("shell_" + [guid]::NewGuid().ToString('N'))
@@ -147,20 +147,20 @@ Describe 'Context menu tweaks (Debloat items 12-13)' {
         Apply-ShellContextMenuEntries -ClassesRoot $script:ClassesRoot -BackupPath $script:ShellBackup
         foreach ($sub in @('Directory\Background\shell', 'Directory\shell', 'Drive\shell')) {
             $shellKey = Join-Path $script:ClassesRoot $sub
-            (Get-ItemProperty -Path (Join-Path $shellKey 'OpyPowerShellHere') -Name '(default)').'(default)' | Should -Be 'Open PowerShell here'
-            (Get-ItemProperty -Path (Join-Path $shellKey 'OpyCmdHere') -Name '(default)').'(default)' | Should -Be 'Open CMD here'
+            (Get-ItemProperty -Path (Join-Path $shellKey 'PowerShellHere') -Name '(default)').'(default)' | Should -Be 'Open PowerShell here'
+            (Get-ItemProperty -Path (Join-Path $shellKey 'CMDHere') -Name '(default)').'(default)' | Should -Be 'Open CMD here'
             (Get-ItemProperty -Path (Join-Path $shellKey 'runas') -Name '(default)').'(default)' | Should -Be 'Open CMD as administrator'
             (Get-ItemProperty -Path (Join-Path $shellKey 'runas') -Name 'HasLUAShield' -ErrorAction SilentlyContinue).HasLUAShield | Should -Be ''
-            (Get-ItemProperty -Path (Join-Path $shellKey 'OpyPowerShellHere\command') -Name '(default)').'(default)' | Should -Match 'powershell\.exe'
-            (Get-ItemProperty -Path (Join-Path $shellKey 'OpyCmdHere\command') -Name '(default)').'(default)' | Should -Match 'pushd'
+            (Get-ItemProperty -Path (Join-Path $shellKey 'PowerShellHere\command') -Name '(default)').'(default)' | Should -Match 'powershell\.exe'
+            (Get-ItemProperty -Path (Join-Path $shellKey 'CMDHere\command') -Name '(default)').'(default)' | Should -Match 'pushd'
         }
     }
 
     It 'Uses %V for the folder background and %1 for folder/drive verbs' {
         Apply-ShellContextMenuEntries -ClassesRoot $script:ClassesRoot -BackupPath $script:ShellBackup
-        $bg = (Get-ItemProperty -Path (Join-Path $script:ClassesRoot 'Directory\Background\shell\OpyCmdHere\command') -Name '(default)').'(default)'
+        $bg = (Get-ItemProperty -Path (Join-Path $script:ClassesRoot 'Directory\Background\shell\CMDHere\command') -Name '(default)').'(default)'
         $bg | Should -Match '%V'
-        $dir = (Get-ItemProperty -Path (Join-Path $script:ClassesRoot 'Directory\shell\OpyCmdHere\command') -Name '(default)').'(default)'
+        $dir = (Get-ItemProperty -Path (Join-Path $script:ClassesRoot 'Directory\shell\CMDHere\command') -Name '(default)').'(default)'
         $dir | Should -Match '%1'
     }
 

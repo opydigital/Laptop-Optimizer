@@ -43,6 +43,8 @@ Before any tweak is applied on the first run:
 | `HKCU\...\AppModel\SystemAppData\Microsoft.Copilot_*\CopilotAutoStart\State` | `1` (DWORD) | Disables Copilot auto-startup at logon while keeping the Copilot app installed for on-demand use. |
 | Services `MapsBroker`, `RetailDemo`, `Fax`, `WalletService`, `DPS`, `PcaSvc`, `TrkWks`, `StiSvc`, `BITS`, `DusmSvc` | `demand` (manual) | Reduces idle background threads without breaking Bluetooth, printing, Windows Update, or Xbox. |
 | Telemetry Scheduled Tasks (`CompatTelRunner`, `Consolidator`, `UsbCeip`, `DmClient`, etc.) | Disabled | Prevents background telemetry CPU/disk spikes during gaming or work. |
+| `HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32` | `(Default)` = empty (SZ) | Restores the full classic (Windows 10-style) right-click context menu on Windows 11 — no "Show more options" step. Requires an Explorer or Windows restart to take effect. |
+| `HKCU\Software\Classes\Directory\Background\shell` + `Directory\shell` + `Drive\shell` → verbs `PowerShellHere` / `CMDHere` / `runas` | Labels "Open PowerShell here" / "Open CMD here" / "Open CMD as administrator" | Adds PowerShell/CMD launch entries to folder/drive context menus (`runas` carries `HasLUAShield` for the UAC shield). Per-user (HKCU), impersonal verb names, `%V` for folder background and `%1` for folder/drive. A pre-existing `runas` verb is exported to `backup_tweaks/ShellRunas_<location>.reg` before the first apply (or a deletion sentinel is recorded when absent), so rollback restores third-party entries faithfully. |
 | Temporary Files (`%TEMP%`, `%SystemRoot%\Temp`) | Cleaned on apply | Safely removes unlocked temporary files to reclaim SSD space. |
 
 ---
@@ -100,7 +102,7 @@ Before any tweak is applied on the first run:
 - On first install, `LaptopOptimizer.ps1` copies itself to `%ProgramFiles%\Opydigital\LaptopOptimizer\LaptopOptimizer.ps1`.
 - Backups (`backup_tweaks/`), installation metadata (`install_state.json`), logs (`tweaks_log.txt`), and exclusions (`priority_exclusions.txt`) are stored in `%ProgramFiles%\Opydigital\LaptopOptimizer\`.
 - A single Scheduled Task named `Opydigital_LaptopOptimizer` is registered (`AtLogOn` for the current user, `LogonType Interactive`, `RunLevel Highest`, `conhost.exe --headless`, `MultipleInstances IgnoreNew`), avoiding any UAC prompt or taskbar window at logon:
-  - **Profile `[2]` — Native On-Boot Only (Competitive Gamers)**: runs `-BootApply` once at logon to re-verify/re-apply native registry, service, NTFS, and battery power tweaks (in case Windows Updates or OEM utilities reset them), then exits immediately (`exit 0`). No background PowerShell process remains running.
+  - **Profile `[2]` — Native On-Boot Only (Competitive Gamers)**: runs `-BootApply` once at logon to re-verify/re-apply native tweaks (registry, services, NTFS, context-menu entries, and battery power settings — in case Windows Updates or OEM utilities reset them), then exits immediately (`exit 0`). No background PowerShell process remains running.
   - **Profile `[1]` — Standard + Background Priority Loop**: runs `-BootApply -PriorityLoop`. After re-applying native tweaks, it polls `GetForegroundWindow()` every 2 seconds and boosts the active non-excluded process to `AboveNormal`, while **automatically pausing** whenever `SHQueryUserNotificationState` reports a fullscreen Direct3D app (`QUNS_BUSY` / `QUNS_RUNNING_D3D_FULL_SCREEN`) or an active kernel anti-cheat (`vgc`, `EasyAntiCheat`, `EasyAntiCheat_EOS`, `BEService`, `BEDaisy`, `FACEIT`, `EAAntiCheat`, `xhunter1`, `HoYoKProtect`) is detected.
 - Switching between Profile `[1]` and `[2]` cleanly replaces the existing task.
 - `-InstallTask` requires an existing installation (installed script + restore point marker + backups) and refuses to register the task otherwise. As a safety net, the `-BootApply` / `-PriorityLoop` entry point aborts without applying anything if the restore point marker or backup directory is missing.
@@ -112,9 +114,11 @@ Before any tweak is applied on the first run:
 
 Based on [ChrisTitusTech/winutil](https://github.com/ChrisTitusTech/winutil). A submenu offers three profiles:
 
-- **`[1]` Productivity Debloat (lightweight)** — the everyday profile: applies only items **1 (Telemetry), 3 (Location), 4 (Consumer Features), 6 (Bing Search & Start), 7 (Widgets) and 9 (AppX bloatware)**. Activity History, Copilot/AI, Edge policies, QoL UI tweaks, Mouse Acceleration, Classic Context Menu and Shell Entries are kept untouched to minimize productivity impact.
-- **`[2]` Automatic Debloat** — applies all 12 safe tweaks below in one step.
-- **`[3]` Custom Debloat** — step-by-step `[Y/N]` prompt across 13 items, including the optional Mouse Acceleration and Context Menu tweaks.
+- **`[1]` Productivity Debloat (lightweight)** — the everyday profile: applies only items **1 (Telemetry), 3 (Location), 4 (Consumer Features), 6 (Bing Search & Start), 7 (Widgets) and 9 (AppX bloatware)**. Activity History, Copilot/AI, Edge policies, QoL UI tweaks and Mouse Acceleration are kept untouched to minimize productivity impact.
+- **`[2]` Automatic Debloat** — applies all 10 safe tweaks below in one step.
+- **`[3]` Custom Debloat** — step-by-step `[Y/N]` prompt across 11 items, including the optional Mouse Acceleration tweak.
+
+> The **classic context menu** and **Open PowerShell/CMD Here entries** are *not* debloat toggles — they are base tweaks applied automatically by every optimization option (see [§2](#2-base-tweaks-always-applied)) and also refreshed whenever the Debloat wizard runs.
 
 All modes run only after ensuring the mandatory first-run System Restore point and registry backups:
 
@@ -129,8 +133,6 @@ All modes run only after ensuring the mandatory first-run System Restore point a
 9. **Remove Pre-Installed Bloatware (AppX)**: removes Clipchamp, Bing News/Weather/Search, Solitaire, People, GetHelp, Tips, FeedbackHub, PowerAutomateDesktop, and QuickAssist (preserves Store, Copilot / Microsoft 365 Copilot, Calculator, Photos, Terminal, Xbox & Gaming Services).
 10. **Quality-of-Life UI Tweaks**: enables `End Task` on taskbar right-click (`TaskbarEndTask = 1`) and sets File Explorer to open to **This PC** (`LaunchTo = 1`) while unpinning Home & Gallery.
 11. **Disable Mouse Acceleration** *(Custom Debloat only — skipped in Automatic to preserve laptop touchpad feel)*: `HKCU\Control Panel\Mouse\MouseSpeed = 0`, `MouseThreshold1 = 0`, `MouseThreshold2 = 0` (disables "Enhance pointer precision" for 1:1 raw pointer input, recommended for external gaming mice).
-12. **Classic Right-Click Context Menu**: creates `HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32` with an empty `(Default)` value, restoring the full Windows 10-style context menu on Windows 11 (no "Show more options" step). Requires an Explorer or Windows restart to take effect. Reversible by deleting the CLSID key.
-13. **Open PowerShell / CMD Here Context Menu Entries**: registers three shell verbs under `HKCU\Software\Classes\Directory\Background\shell`, `...\Directory\shell` and `...\Drive\shell` — `OpyPowerShellHere` ("Open PowerShell here"), `OpyCmdHere` ("Open CMD here") and `runas` ("Open CMD as administrator", with `HasLUAShield` for the UAC shield). The folder background uses `%V`; folder/drive verbs use `%1`. Per-user (HKCU), so no machine-wide changes. A pre-existing `runas` verb is exported to `backup_tweaks/ShellRunas_<location>.reg` before first apply (or a deletion sentinel is recorded when absent), so rollback restores third-party entries faithfully.
 
 ---
 
@@ -139,7 +141,7 @@ All modes run only after ensuring the mandatory first-run System Restore point a
 Running `.\RUNME.bat -Uninstall` (or choosing `[5]` in the menu when already installed). `-Revert` performs the same restore **and** task removal, but keeps the installation folder and backups:
 1. Stops and unregisters `Opydigital_LaptopOptimizer` (both `-Uninstall` and `-Revert`), so reverted tweaks are not re-applied at the next logon.
 2. Re-imports every `.reg` backup saved in `backup_tweaks/` (including service configurations for `DiagTrack`, `SysMain`, `WSearch`, `WerSvc`, and `lfsvc`).
-3. Removes added override values and debloat policies (`WaitToKillServiceTimeout`, `StartupDelayInMSec`, `LetAppsRunInBackground`, `DODownloadMode`, GameDVR/Defender/NVIDIA/Copilot/AI/Edge policies, Bing Search, Widgets, and QoL UI overrides). Also deletes the context-menu verb keys (`OpyPowerShellHere`, `OpyCmdHere`, `runas`) and the classic-menu CLSID created by Debloat items 12–13; a pre-existing `runas` verb is restored from its `ShellRunas_<location>.reg` backup.
+3. Removes added override values and debloat policies (`WaitToKillServiceTimeout`, `StartupDelayInMSec`, `LetAppsRunInBackground`, `DODownloadMode`, GameDVR/Defender/NVIDIA/Copilot/AI/Edge policies, Bing Search, Widgets, and QoL UI overrides). Also deletes the context-menu verb keys (`PowerShellHere`, `CMDHere`, `runas`) and the classic-menu CLSID created by the base context-menu tweaks; a pre-existing `runas` verb is restored from its `ShellRunas_<location>.reg` backup.
 4. Restores NTFS behavior (`disablelastaccess = 2` System Managed, `disable8dot3 = 2` per-volume default, `memoryusage = 1`) and the **original values captured at install time** in `backup_tweaks/original_values.json` (location consent, Maps auto-update, Copilot auto-startup state, `SvcHostSplitThresholdInKB`, per-adapter EEE / Green Ethernet). The original power plan is imported from `power_plan.pow` + `power_plan.guid` (exact scheme and settings); installs without these backups fall back to safe defaults (`PROCTHROTTLEMAX = 100`, AC ASPM / USB Selective Suspend enabled, EEE on).
 5. Re-enables the disabled telemetry/maintenance scheduled tasks.
 6. Deletes `%ProgramFiles%\Opydigital\LaptopOptimizer\` cleanly.

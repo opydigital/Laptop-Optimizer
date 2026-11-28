@@ -423,10 +423,10 @@ function Invoke-Revert {
         try { $orig = Get-Content -Path $origFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch {}
     }
 
-    # Debloat items 12-13: remove script-created context-menu verbs and the classic-menu CLSID.
+    # Remove script-created context-menu verbs and the classic-menu CLSID.
     # A pre-existing 'runas' verb is restored by the .reg import below (exported before first apply).
     foreach ($sub in @('Directory\Background\shell', 'Directory\shell', 'Drive\shell')) {
-        foreach ($verb in @('OpyPowerShellHere', 'OpyCmdHere', 'runas')) {
+        foreach ($verb in @('PowerShellHere', 'CMDHere', 'runas')) {
             & reg.exe delete "HKCU\Software\Classes\$sub\$verb" /f 2>&1 | Out-Null
         }
     }
@@ -599,6 +599,10 @@ function Apply-NativeTweaks($Hw, [switch]$Quiet) {
     Set-RegValue $copilotAutoKey 'State' 1 'DWord'
     Set-RegValue $copilotAutoKey 'UserEnabledStartupOnce' 1 'DWord'
 
+    # Context menu (every optimization option): classic right-click menu + PowerShell/CMD here entries (per-user, impersonal verbs)
+    Apply-ClassicContextMenu
+    Apply-ShellContextMenuEntries
+
     # Set safe idle services to Manual (reduces active background threads without breaking features)
     foreach ($svc in @('MapsBroker','RetailDemo','Fax','WalletService','DPS','PcaSvc','TrkWks','StiSvc','BITS','DusmSvc')) {
         if (Get-Service -Name $svc -ErrorAction SilentlyContinue) {
@@ -622,7 +626,7 @@ function Apply-NativeTweaks($Hw, [switch]$Quiet) {
     }
 
     if (-not $Quiet) {
-        Write-Host "  [OK] Base optimizations applied (svchost grouping, idle services, tasks, Edge/Copilot bg)" -ForegroundColor Green
+        Write-Host "  [OK] Base optimizations applied (svchost grouping, idle services, tasks, Edge/Copilot bg, context menu)" -ForegroundColor Green
     }
 
     if ($Hw.KERN) {
@@ -845,8 +849,8 @@ function Apply-ShellContextMenuEntries([string]$ClassesRoot = 'HKCU:\Software\Cl
     $nativeRoot = $ClassesRoot -replace ':\\', '\'
     foreach ($loc in $locations) {
         $shellKey = Join-Path $ClassesRoot $loc.Sub
-        $psKey    = Join-Path $shellKey 'OpyPowerShellHere'
-        $cmdKey   = Join-Path $shellKey 'OpyCmdHere'
+        $psKey    = Join-Path $shellKey 'PowerShellHere'
+        $cmdKey   = Join-Path $shellKey 'CMDHere'
         $admKey   = Join-Path $shellKey 'runas'
 
         Set-RegValue $psKey '(default)' 'Open PowerShell here' 'String'
@@ -885,15 +889,15 @@ function Invoke-DebloatWizard([switch]$Auto, [switch]$Productivity) {
         Write-Host "      Activity History, UI tweaks & mouse settings untouched." -ForegroundColor Gray
         Write-Host ""
         Write-Host "  [2] " -ForegroundColor Cyan -NoNewline
-        Write-Host "Automatic Debloat (Applies all 12 safe tweaks)" -ForegroundColor White
+        Write-Host "Automatic Debloat (Applies all 10 safe tweaks)" -ForegroundColor White
         Write-Host "      Applies Telemetry, Activity History, Location, Consumer Features," -ForegroundColor Gray
         Write-Host "      Copilot/AI policies, Bing Search, Widgets, Edge Debloat, AppX" -ForegroundColor Gray
-        Write-Host "      bloatware removal, QoL UI, Classic Context Menu & Shell Entries." -ForegroundColor Gray
+        Write-Host "      bloatware removal, and Quality-of-Life UI tweaks in one step." -ForegroundColor Gray
         Write-Host ""
         Write-Host "  [3] " -ForegroundColor Yellow -NoNewline
         Write-Host "Custom Debloat (Step-by-Step [Y/N])" -ForegroundColor White
-        Write-Host "      Prompts individually for each of the 13 categories so you choose" -ForegroundColor Gray
-        Write-Host "      exactly what to disable or keep (incl. Copilot, Mouse Accel & Context Menu)." -ForegroundColor Gray
+        Write-Host "      Prompts individually for each of the 11 categories so you choose" -ForegroundColor Gray
+        Write-Host "      exactly what to disable or keep (incl. Copilot & Mouse Accel)." -ForegroundColor Gray
         Write-Host ""
         Write-Host "  [0] " -ForegroundColor DarkGray -NoNewline
         Write-Host "Back to Main Menu" -ForegroundColor Gray
@@ -915,11 +919,17 @@ function Invoke-DebloatWizard([switch]$Auto, [switch]$Productivity) {
         return $false
     }
     Backup-OriginalState
+
+    # Context menu tweaks are applied in every optimization option (per-user, impersonal verbs, reversible)
+    Apply-ClassicContextMenu
+    Apply-ShellContextMenuEntries
+    Write-Host "  [OK] Classic context menu + Open PowerShell/CMD here entries applied." -ForegroundColor Green
+
     Write-Host ""
     Write-Section $(if ($autoMode) { "AUTOMATIC DEBLOAT" } elseif ($prodMode) { "PRODUCTIVITY DEBLOAT (LIGHTWEIGHT)" } else { "CUSTOM DEBLOAT SELECTION" })
 
     $applied = @()
-    $totalSteps = if ($autoMode) { 12 } elseif ($prodMode) { 6 } else { 13 }
+    $totalSteps = if ($autoMode) { 10 } elseif ($prodMode) { 6 } else { 11 }
     $stepNum = 0
     # Productivity profile: lightweight everyday set (Telemetry, Location, Consumer, Bing, Widgets, AppX)
     $prodItems = @(1, 3, 4, 6, 7, 9)
@@ -1147,34 +1157,6 @@ function Invoke-DebloatWizard([switch]$Auto, [switch]$Productivity) {
             Write-Host "          [OK] Mouse acceleration disabled." -ForegroundColor Green
             $applied += 'MouseAccelOff'
         }
-    }
-
-    # 12. Classic Right-Click Context Menu (full Windows 10-style menu on Windows 11)
-    $inProfile = (-not $prodMode) -or ($prodItems -contains 12)
-    if ($inProfile) {
-        $stepNum++
-        Write-Host "`n  [$stepNum/$totalSteps] Classic Right-Click Context Menu" -ForegroundColor Cyan
-        Write-Host "          Restores the full classic right-click menu (no 'Show more options' step)." -ForegroundColor Gray
-    }
-    $doItem = if ($autoMode) { $true } elseif ($prodMode) { $inProfile } else { Read-YesNo "Restore classic right-click context menu?" }
-    if ($doItem) {
-        Apply-ClassicContextMenu
-        Write-Host "         [OK] Classic context menu enabled (restart Explorer or Windows to apply)." -ForegroundColor Green
-        $applied += 'ClassicContextMenu'
-    }
-
-    # 13. Open PowerShell / CMD Here context menu entries
-    $inProfile = (-not $prodMode) -or ($prodItems -contains 13)
-    if ($inProfile) {
-        $stepNum++
-        Write-Host "`n  [$stepNum/$totalSteps] Open PowerShell / CMD Here (Context Menu)" -ForegroundColor Cyan
-        Write-Host "          Adds 'Open PowerShell here', 'Open CMD here' and 'Open CMD as administrator'." -ForegroundColor Gray
-    }
-    $doItem = if ($autoMode) { $true } elseif ($prodMode) { $inProfile } else { Read-YesNo "Add Open PowerShell/CMD here context menu entries?" }
-    if ($doItem) {
-        Apply-ShellContextMenuEntries
-        Write-Host "         [OK] Context menu entries added." -ForegroundColor Green
-        $applied += 'ShellEntries'
     }
 
     Write-Host ""
@@ -1505,6 +1487,7 @@ function Show-HardwareSummary($Hw, $State) {
 
     Write-Section "HARDWARE-ADAPTIVE PLAN"
     Write-PlanRow "Base (timeouts, NTFS, DO, DiagTrack)"   $true           "[Always]"
+    Write-PlanRow "Classic context menu + PS/CMD here"     $true           "[Always]"
     Write-PlanRow "Minimal visual effects (+ClearType)"    $Hw.FX          "[RAM <= 4 GB]"
     Write-PlanRow "Resident kernel in RAM"                 $Hw.KERN        "[RAM >= 16 GB]"
     Write-PlanRow "SSD optimizations (SysMain / Boot)"     $Hw.SSDOpt      "[SSD / NVMe]"

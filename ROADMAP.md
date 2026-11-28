@@ -8,7 +8,7 @@ Every item must follow the project rules in [CONTRIBUTING.md](CONTRIBUTING.md): 
 
 ## Implemented — Minor Updates (no version change)
 
-Both items below shipped as Debloat wizard items **12** and **13** (included in Automatic and Custom; Productivity unchanged), with no `$AppVersion` bump.
+Both items shipped as **base tweaks applied by every optimization option** (Standard, Gaming, `-Silent`, the logon re-apply task, and the Debloat wizard) — impersonal registry verb names, no branding in the Windows menus — with no `$AppVersion` bump.
 
 ### 1. Classic Right-Click Context Menu ✅
 
@@ -37,4 +37,4 @@ Add three shortcuts to the folder background right-click menu:
 ## Notes
 
 - Both items are additive QoL tweaks — no changes to the Standard/Gaming optimization suites, hardware decision matrix, or anti-cheat-safe behavior.
-- Done: documented in `docs/TWEAKS.md` (items 12–13) and `CHANGELOG.md` under the current version (no new version section); covered by Pester tests.
+- Done: documented in `docs/TWEAKS.md` (Base Tweaks table) and `CHANGELOG.md` under the current version (no new version section); covered by Pester tests.
