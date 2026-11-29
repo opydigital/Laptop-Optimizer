@@ -4,6 +4,27 @@ All notable changes to **Opydigital - Laptop Optimizer** will be documented in t
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.0.8] - 2026-11-28
+
+### Added
+- **Work / Productivity & SSD Tweaks** (all reversible):
+  - CPU Energy Performance Preference (`PERFEPP`) tuned to **`20` on AC** (snappier app/build responsiveness) and **`65` on DC** (cooler battery operation).
+  - Fast Startup disabled on SSDs (`HiberbootEnabled = 0`) for clean kernel shutdowns while keeping normal Hibernation enabled, plus SSD TRIM (`DisableDeleteNotify = 0`) enforced.
+  - Windows Long Paths enabled (`LongPathsEnabled = 1`).
+- **Gaming Laptop Suite Enhancements** (all reversible, anti-cheat safe):
+  - AC-only CPU Core Parking disabled (`CPMINCORES = 100`) and maximum AC clock ramp (`PERFEPP = 0`) while preserving DC battery limits.
+  - DirectX windowed-game flip-model optimizations (`DirectXUserGlobalSettings` merges `SwapEffectUpgradeEnable=1`) for lower borderless input lag.
+  - Receive Side Scaling (`netsh int tcp set global rss=enabled`) enabled for multi-core network packet handling.
+  - Communications audio auto-ducking disabled (`UserDuckingPreference = 3`).
+- **"Open PowerShell as administrator"** context-menu entry (`runasPowerShell`) added right below "Open CMD as administrator".
+- Pester tests for `Get-PowerSettingValue`, `Initialize-Win32FocusType`, and `Set-DirectXGlobalFlag`.
+
+### Fixed
+- `Win32_ShadowStorage` CIM volume comparison in `Ensure-RestorePoint` (`$_.Volume.DeviceID -eq $sysVolume`).
+- `Invoke-Revert` power fallback when `powercfg /import` cannot overwrite an existing built-in scheme GUID (restores AC/DC indices from `original_values.json`).
+- UWP foreground child PID resolution in `Start-PriorityLoop` using Win32 `EnumChildWindows` keyed by HWND.
+- Debloat wizard context-menu tracking and Productivity profile description.
+
 ## [1.0.7] - 2026-11-28
 
 ### Added

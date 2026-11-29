@@ -45,6 +45,7 @@ Before any tweak is applied on the first run:
 | Telemetry Scheduled Tasks (`CompatTelRunner`, `Consolidator`, `UsbCeip`, `DmClient`, etc.) | Disabled | Prevents background telemetry CPU/disk spikes during gaming or work. |
 | `HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32` | `(Default)` = empty (SZ) | Restores the full classic (Windows 10-style) right-click context menu on Windows 11 — no "Show more options" step. Requires an Explorer or Windows restart to take effect. |
 | `HKCU\Software\Classes\Directory\Background\shell` + `Directory\shell` + `Drive\shell` → verbs `PowerShellHere` / `CMDHere` / `runas` / `runasPowerShell` | Labels "Open PowerShell here" / "Open CMD here" / "Open CMD as administrator" / "Open PowerShell as administrator" | Adds PowerShell/CMD launch entries to folder/drive context menus (`runas` and `runasPowerShell` carry `HasLUAShield` for the UAC shield, with `runasPowerShell` appearing right below `runas`). Per-user (HKCU), impersonal verb names, `%V` for folder background and `%1` for folder/drive. A pre-existing `runas` verb is exported to `backup_tweaks/ShellRunas_<location>.reg` before the first apply (or a deletion sentinel is recorded when absent), so rollback restores third-party entries faithfully. |
+| `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled` | `1` (DWORD) | Enables Windows long paths (> 260 characters) for dev/work projects. |
 | Temporary Files (`%TEMP%`, `%SystemRoot%\Temp`) | Cleaned on apply | Safely removes unlocked temporary files to reclaim SSD space. |
 
 ---
@@ -70,22 +71,29 @@ Before any tweak is applied on the first run:
 - Detected via `Get-PhysicalDisk` (`MediaType -eq 'SSD'`, `BusType -eq 'NVMe'`, or `SpindleSpeed -eq 0`).
 - Service `SysMain` (Superfetch) set to `disabled` + stopped (kept enabled on HDDs where prefetching improves load times).
 - `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize\StartupDelayInMSec = 0` (removes post-login startup app delay on SSDs).
+- `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power\HiberbootEnabled = 0` (disables Fast Startup on SSDs for clean kernel shutdowns while preserving normal Hibernation).
+- `fsutil behavior set DisableDeleteNotify 0` (ensures SSD TRIM is active).
 
 ### Portable / Laptop Chassis (`TurboDC`)
 - Detected via `Win32_SystemEnclosure.ChassisTypes` (`8, 9, 10, 11, 12, 14, 30, 31, 32`).
 - Activates `SCHEME_BALANCED` and sets `PROCTHROTTLEMAX = 99` on **DC (battery)** only, disabling CPU Turbo Boost on battery to reduce heat, fan noise, and power draw while keeping 100% performance on AC power.
+- Sets CPU Energy Performance Preference (`PERFEPP`) to **`20` on AC** (snappy work responsiveness) and **`65` on DC** (battery efficiency).
 - `HKLM\SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9\DCSettingIndex = 0` (disables network connectivity during S0 Modern Standby on battery to prevent bag battery drain/overheating).
 
 ### Gaming Laptop Suite (`-Gaming` / Menu Option `[2]`)
 - `HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\HwSchMode = 2` (enables Hardware-Accelerated GPU Scheduling / HAGS).
 - `HKCU\Software\Microsoft\GameBar\AutoGameModeEnabled = 1` and `AllowAutoGameMode = 1` (ensures Windows Game Mode is enabled), `ShowStartupPanel = 0` (hides the Game Bar startup panel).
 - `HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR\AppCaptureEnabled = 0`, `HKCU\System\GameConfigStore\GameDVR_Enabled = 0` and `HKLM\SOFTWARE\Policies\Microsoft\Windows\GameDVR\AllowGameDVR = 0` (disables background Game DVR recording / AppCapture without removing Game Bar).
+- `HKCU\Software\Microsoft\DirectX\UserGpuPreferences\DirectXUserGlobalSettings` merges `SwapEffectUpgradeEnable=1` (enables DX10/11 windowed-game flip-model optimizations to reduce borderless input lag).
+- `HKCU\Software\Microsoft\Multimedia\Audio\UserDuckingPreference = 3` (disables automatic communications volume ducking during calls/Discord).
+- `netsh int tcp set global rss=enabled` (ensures Receive Side Scaling distributes network packet processing across CPU cores).
 - `HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Scan\AvgCPULoadFactor = 15` (caps Windows Defender background **scan** CPU usage at 15%; real-time protection stays fully active).
 - `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile`:
   - `NetworkThrottlingIndex = 0xffffffff` (disables multimedia network packet throttling).
   - `SystemResponsiveness = 10` (reduces background reservation while keeping audio stable).
 - `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games`:
   - `GPU Priority = 8`, `Priority = 6`, `Scheduling Category = High`, `SFIO Priority = High`.
+- **AC-only Gaming Power Tuning**: `PROCTHROTTLEMAX = 100`, `PERFEPP = 0` (fastest clock ramp on AC), `CPMINCORES = 100` (disables CPU Core Parking on AC only to reduce micro-stutters), `SUB_PCIEXPRESS ASPM = 0`, and `SUB_USB USBSELECTIVESUSPEND = 0` (DC battery limits remain active).
 - **Conditional NVIDIA telemetry disable** (only when an NVIDIA/GeForce/RTX/GTX dGPU is detected): `HKLM\SOFTWARE\NVIDIA Corporation\NvControlPanel2\Client\OptInOrOutPreference = 0` and `HKLM\SOFTWARE\NVIDIA Corporation\Global\FTS\EnableRID44231 / EnableRID64640 / EnableRID66610 = 0` (GPU power management is left untouched to preserve laptop battery life).
 - **Wired Ethernet only**: `Set-NetAdapterAdvancedProperty` sets `*EEE = 0` and `EnableGreenEthernet = 0` on physical `802.3` adapters (excluding Wi-Fi/Wireless/Bluetooth) to reduce ping jitter; Wi-Fi power savings are preserved for battery life.
 - Service `WSearch` set to `demand` (manual) + stopped to prevent indexing spikes during gameplay.

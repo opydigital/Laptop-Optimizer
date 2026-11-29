@@ -55,7 +55,7 @@ param(
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
-$AppVersion      = '1.0.7'
+$AppVersion      = '1.0.8'
 $InstallDir      = Join-Path $env:ProgramFiles 'Opydigital\LaptopOptimizer'
 $InstalledScript = Join-Path $InstallDir 'LaptopOptimizer.ps1'
 $StateFile       = Join-Path $InstallDir 'install_state.json'
@@ -359,6 +359,8 @@ function Backup-OriginalState {
         'VisualEffects.reg'     = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects'
         'ContentDelivery.reg'   = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
         'GraphicsDrivers.reg'   = 'HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers'
+        'DirectXUserGpu.reg'    = 'HKCU\Software\Microsoft\DirectX\UserGpuPreferences'
+        'MultimediaAudio.reg'   = 'HKCU\Software\Microsoft\Multimedia\Audio'
         'GameBar.reg'           = 'HKCU\Software\Microsoft\GameBar'
         'GameDVR.reg'           = 'HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR'
         'GameConfigStore.reg'   = 'HKCU\System\GameConfigStore'
@@ -396,9 +398,14 @@ function Backup-OriginalState {
             LocationConsent           = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location' -Name 'Value' -ErrorAction SilentlyContinue).Value
             MapsAutoUpdate            = (Get-ItemProperty 'HKLM:\SYSTEM\Maps' -Name 'AutoUpdateEnabled' -ErrorAction SilentlyContinue).AutoUpdateEnabled
             CopilotAutoStartState     = (Get-ItemProperty $copilotKey -Name 'State' -ErrorAction SilentlyContinue).State
+            HiberbootEnabled          = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name 'HiberbootEnabled' -ErrorAction SilentlyContinue).HiberbootEnabled
+            LongPathsEnabled          = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'LongPathsEnabled' -ErrorAction SilentlyContinue).LongPathsEnabled
             PowerProcThrottleMaxDC    = (Get-PowerSettingValue 'SUB_PROCESSOR' 'PROCTHROTTLEMAX' 'DC')
             PowerPcieAspmAC           = (Get-PowerSettingValue 'SUB_PCIEXPRESS' 'ASPM' 'AC')
             PowerUsbSuspendAC         = (Get-PowerSettingValue 'SUB_USB' 'USBSELECTIVESUSPEND' 'AC')
+            PowerPerfEppAC            = (Get-PowerSettingValue 'SUB_PROCESSOR' 'PERFEPP' 'AC')
+            PowerPerfEppDC            = (Get-PowerSettingValue 'SUB_PROCESSOR' 'PERFEPP' 'DC')
+            PowerCpMinCoresAC         = (Get-PowerSettingValue 'SUB_PROCESSOR' 'CPMINCORES' 'AC')
             Ethernet                  = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue |
                 Where-Object { $_.MediaType -match '802\.3' -and $_.Name -notmatch 'Wi-Fi|Wireless|Bluetooth' } |
                 ForEach-Object {
@@ -520,6 +527,10 @@ function Invoke-Revert {
     }
     $copilotState = if ($orig -and $null -ne $orig.CopilotAutoStartState) { $orig.CopilotAutoStartState } else { 2 }
     Set-RegValue 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\Microsoft.Copilot_8wekyb3d8bbwe\CopilotAutoStart' 'State' $copilotState 'DWord'
+    $hiberVal = if ($orig -and $null -ne $orig.HiberbootEnabled) { $orig.HiberbootEnabled } else { 1 }
+    Set-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' 'HiberbootEnabled' $hiberVal 'DWord'
+    $longPathVal = if ($orig -and $null -ne $orig.LongPathsEnabled) { $orig.LongPathsEnabled } else { 0 }
+    Set-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' 'LongPathsEnabled' $longPathVal 'DWord'
 
     # Re-enable Windows telemetry/maintenance scheduled tasks
     $telemetryTasks = @(
@@ -553,9 +564,15 @@ function Invoke-Revert {
         $dcThrottle = if ($orig -and $null -ne $orig.PowerProcThrottleMaxDC) { $orig.PowerProcThrottleMaxDC } else { 100 }
         $acAspm     = if ($orig -and $null -ne $orig.PowerPcieAspmAC)        { $orig.PowerPcieAspmAC }        else { 1 }
         $acUsb      = if ($orig -and $null -ne $orig.PowerUsbSuspendAC)      { $orig.PowerUsbSuspendAC }      else { 1 }
+        $acEpp      = if ($orig -and $null -ne $orig.PowerPerfEppAC)         { $orig.PowerPerfEppAC }         else { 33 }
+        $dcEpp      = if ($orig -and $null -ne $orig.PowerPerfEppDC)         { $orig.PowerPerfEppDC }         else { 50 }
+        $acCores    = if ($orig -and $null -ne $orig.PowerCpMinCoresAC)      { $orig.PowerCpMinCoresAC }      else { 5 }
         & powercfg.exe /setdcvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX $dcThrottle 2>&1 | Out-Null
         & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM $acAspm 2>&1 | Out-Null
         & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_USB USBSELECTIVESUSPEND $acUsb 2>&1 | Out-Null
+        & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PERFEPP $acEpp 2>&1 | Out-Null
+        & powercfg.exe /setdcvalueindex SCHEME_CURRENT SUB_PROCESSOR PERFEPP $dcEpp 2>&1 | Out-Null
+        & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES $acCores 2>&1 | Out-Null
         & powercfg.exe /setactive SCHEME_CURRENT 2>&1 | Out-Null
     }
 
@@ -605,8 +622,9 @@ function Apply-NativeTweaks($Hw, [switch]$Quiet) {
     [void](Invoke-CheckedNative 'sc.exe' @('config','DiagTrack','start=','disabled') 'Service DiagTrack')
     & sc.exe stop DiagTrack 2>&1 | Out-Null
 
-    # WinUtil laptop-safe base tweaks: svchost consolidation, WPBT, Device Metadata, Explorer, Edge/Copilot background
+    # WinUtil laptop-safe base tweaks: svchost consolidation, LongPaths, WPBT, Device Metadata, Explorer, Edge/Copilot background
     [void](Invoke-CheckedNative 'reg.exe' @('add','HKLM\SYSTEM\CurrentControlSet\Control','/v','SvcHostSplitThresholdInKB','/t','REG_DWORD','/d','0x04000000','/f') 'SvcHostSplitThreshold')
+    Set-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' 'LongPathsEnabled' 1 'DWord'
     Set-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' 'DisableWpbtExecution' 1 'DWord'
     Set-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Device Metadata' 'PreventDeviceMetadataFromNetwork' 1 'DWord'
     Set-RegValue 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags\AllFolders\Shell' 'FolderType' 'NotSpecified' 'String'
@@ -667,7 +685,10 @@ function Apply-NativeTweaks($Hw, [switch]$Quiet) {
         [void](Invoke-CheckedNative 'sc.exe' @('config','SysMain','start=','disabled') 'Service SysMain')
         & sc.exe stop SysMain 2>&1 | Out-Null
         Set-RegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize' 'StartupDelayInMSec' 0 'DWord'
-        if (-not $Quiet) { Write-Host "  [OK] SysMain disabled and zero startup delay applied (SSD)" -ForegroundColor Green }
+        # Disable Fast Startup on SSD for clean kernel boots while preserving normal Hibernation
+        Set-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' 'HiberbootEnabled' 0 'DWord'
+        [void](Invoke-CheckedNative 'fsutil.exe' @('behavior','set','DisableDeleteNotify','0') 'SSD TRIM')
+        if (-not $Quiet) { Write-Host "  [OK] SSD optimizations applied (SysMain off, Fast Boot off, TRIM on, zero startup delay)" -ForegroundColor Green }
     }
 
     if ($Hw.IDX) {
@@ -679,10 +700,12 @@ function Apply-NativeTweaks($Hw, [switch]$Quiet) {
     if ($Hw.TurboDC) {
         [void](Invoke-CheckedNative 'powercfg.exe' @('/setactive','SCHEME_BALANCED') 'Power plan Balanced')
         [void](Invoke-CheckedNative 'powercfg.exe' @('/setdcvalueindex','SCHEME_CURRENT','SUB_PROCESSOR','PROCTHROTTLEMAX','99') 'Turbo DC limit')
+        [void](Invoke-CheckedNative 'powercfg.exe' @('/setacvalueindex','SCHEME_CURRENT','SUB_PROCESSOR','PERFEPP','20') 'AC EPP responsive')
+        [void](Invoke-CheckedNative 'powercfg.exe' @('/setdcvalueindex','SCHEME_CURRENT','SUB_PROCESSOR','PERFEPP','65') 'DC EPP battery')
         [void](Invoke-CheckedNative 'powercfg.exe' @('/setactive','SCHEME_CURRENT') 'Power plan re-activate')
         # Fix S0 Modern Standby battery drain (disable network connectivity on battery sleep)
         Set-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9' 'DCSettingIndex' 0 'DWord'
-        if (-not $Quiet) { Write-Host "  [OK] Laptop battery tweaks applied (Turbo DC limit, S0 Standby fix)" -ForegroundColor Green }
+        if (-not $Quiet) { Write-Host "  [OK] Laptop battery & EPP tweaks applied (Turbo DC 99%, EPP AC 20 / DC 65, S0 Standby fix)" -ForegroundColor Green }
     }
 }
 
@@ -751,6 +774,16 @@ public class OpyRamCleaner {
     Write-Log "RAM_CLEANUP | Status=$status FreeBefore=${beforeMB}MB FreeAfter=${afterMB}MB"
 }
 
+function Set-DirectXGlobalFlag([string]$CurrentValue, [string]$FlagName, [string]$FlagValue) {
+    $parts = @()
+    if ($CurrentValue) {
+        $parts = @($CurrentValue.Split(';', [System.StringSplitOptions]::RemoveEmptyEntries) |
+            Where-Object { $_ -notmatch "^$([regex]::Escape($FlagName))=" })
+    }
+    $parts += "$FlagName=$FlagValue"
+    return (($parts -join ';') + ';')
+}
+
 function Apply-GamingTweaks($Hw, [switch]$Quiet) {
     # GPU Scheduling (HAGS) + Game Mode + Disable Game DVR / AppCapture
     Set-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' 'HwSchMode' 2 'DWord'
@@ -760,6 +793,13 @@ function Apply-GamingTweaks($Hw, [switch]$Quiet) {
     Set-RegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' 'AppCaptureEnabled' 0 'DWord'
     Set-RegValue 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled' 0 'DWord'
     Set-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' 'AllowGameDVR' 0 'DWord'
+
+    # Windowed-game flip-model optimizations (borderless input-lag reduction) + disable communications audio ducking
+    $dxGpuKey = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
+    $curDx = (Get-ItemProperty -Path $dxGpuKey -Name 'DirectXUserGlobalSettings' -ErrorAction SilentlyContinue).DirectXUserGlobalSettings
+    $newDx = Set-DirectXGlobalFlag -CurrentValue $curDx -FlagName 'SwapEffectUpgradeEnable' -FlagValue '1'
+    Set-RegValue $dxGpuKey 'DirectXUserGlobalSettings' $newDx 'String'
+    Set-RegValue 'HKCU:\Software\Microsoft\Multimedia\Audio' 'UserDuckingPreference' 3 'DWord'
 
     # Cap Windows Defender background scan CPU load (keeps real-time protection active)
     Set-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Scan' 'AvgCPULoadFactor' 15 'DWord'
@@ -790,18 +830,23 @@ function Apply-GamingTweaks($Hw, [switch]$Quiet) {
             Set-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword 'EnableGreenEthernet' -RegistryValue 0 -ErrorAction SilentlyContinue
         }
 
+    # Ensure Receive Side Scaling (RSS) is enabled for multi-core network packet processing
+    [void](Invoke-CheckedNative 'netsh.exe' @('int','tcp','set','global','rss=enabled') 'TCP RSS')
+
     # Set Windows Search to on-demand in Gaming mode to prevent indexing spikes during gameplay
     [void](Invoke-CheckedNative 'sc.exe' @('config','WSearch','start=','demand') 'Service WSearch (Gaming)')
     & sc.exe stop WSearch 2>&1 | Out-Null
 
-    # AC (plugged-in) power tuning: full Turbo Boost, PCIe ASPM off, USB Selective Suspend off
+    # AC (plugged-in) power tuning: full Turbo Boost, max EPP, unparked cores, PCIe ASPM off, USB Selective Suspend off
     [void](Invoke-CheckedNative 'powercfg.exe' @('/setacvalueindex','SCHEME_CURRENT','SUB_PROCESSOR','PROCTHROTTLEMAX','100') 'AC full Turbo')
+    [void](Invoke-CheckedNative 'powercfg.exe' @('/setacvalueindex','SCHEME_CURRENT','SUB_PROCESSOR','PERFEPP','0') 'AC EPP max performance')
+    [void](Invoke-CheckedNative 'powercfg.exe' @('/setacvalueindex','SCHEME_CURRENT','SUB_PROCESSOR','CPMINCORES','100') 'AC disable core parking')
     [void](Invoke-CheckedNative 'powercfg.exe' @('/setacvalueindex','SCHEME_CURRENT','SUB_PCIEXPRESS','ASPM','0') 'AC PCIe ASPM off')
     [void](Invoke-CheckedNative 'powercfg.exe' @('/setacvalueindex','SCHEME_CURRENT','SUB_USB','USBSELECTIVESUSPEND','0') 'AC USB Selective Suspend off')
     [void](Invoke-CheckedNative 'powercfg.exe' @('/setactive','SCHEME_CURRENT') 'Power plan re-activate (Gaming)')
 
     if (-not $Quiet) {
-        Write-Host "  [OK] Gaming Laptop optimizations applied (HAGS, GameBar/DVR, Defender cap, MMCSS, Ethernet EEE, AC PCIe/USB)" -ForegroundColor Green
+        Write-Host "  [OK] Gaming Laptop optimizations applied (HAGS, DX flip, Audio ducking off, RSS, Defender cap, MMCSS, AC unpark/EPP/PCIe/USB)" -ForegroundColor Green
     }
 }
 

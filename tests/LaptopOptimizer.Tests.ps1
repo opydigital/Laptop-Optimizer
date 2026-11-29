@@ -212,3 +212,21 @@ Describe 'Power setting query & Win32 UWP resolver' {
         [Win32Focus]::ResolveUwpChildPid([IntPtr]::Zero, 1234) | Should -Be 1234
     }
 }
+
+Describe 'Set-DirectXGlobalFlag' {
+    It 'Sets flag cleanly when current value is empty or null' {
+        Set-DirectXGlobalFlag -CurrentValue '' -FlagName 'SwapEffectUpgradeEnable' -FlagValue '1' | Should -Be 'SwapEffectUpgradeEnable=1;'
+        Set-DirectXGlobalFlag -CurrentValue $null -FlagName 'SwapEffectUpgradeEnable' -FlagValue '1' | Should -Be 'SwapEffectUpgradeEnable=1;'
+    }
+
+    It 'Preserves unrelated DirectX global flags' {
+        $res = Set-DirectXGlobalFlag -CurrentValue 'VRROptimizeEnable=1;' -FlagName 'SwapEffectUpgradeEnable' -FlagValue '1'
+        $res | Should -Match 'VRROptimizeEnable=1'
+        $res | Should -Match 'SwapEffectUpgradeEnable=1'
+    }
+
+    It 'Replaces an existing flag value without duplicating it' {
+        $res = Set-DirectXGlobalFlag -CurrentValue 'SwapEffectUpgradeEnable=0;VRROptimizeEnable=1;' -FlagName 'SwapEffectUpgradeEnable' -FlagValue '1'
+        $res | Should -Be 'VRROptimizeEnable=1;SwapEffectUpgradeEnable=1;'
+    }
+}
