@@ -20,15 +20,16 @@ Restore the full classic (Windows 10-style) right-click context menu on Windows 
 
 ### 2. "Open PowerShell / CMD Here" Context Menu Entries ✅
 
-Add three shortcuts to the folder background right-click menu:
+Add four shortcuts to the folder/drive right-click menu:
 
 | Entry | Action |
 | :--- | :--- |
 | **Open PowerShell here** | Opens Windows PowerShell in the current folder |
 | **Open CMD here** | Opens Command Prompt in the current folder |
 | **Open CMD as administrator** | Opens an elevated Command Prompt in the current folder (UAC prompt) |
+| **Open PowerShell as administrator** | Opens an elevated Windows PowerShell in the current folder (UAC prompt, listed right below Open CMD as administrator) |
 
-- **How**: register per-user shell verbs under `HKCU\Software\Classes\Directory\Background\shell` (and `...\Directory\shell` / `...\Drive\shell` for folder/drive right-click), with `command` subkeys pointing to `powershell.exe` / `cmd.exe`; the admin entry uses the `runas` verb (`HasLUAShield` icon marker).
+- **How**: register per-user shell verbs under `HKCU\Software\Classes\Directory\Background\shell` (and `...\Directory\shell` / `...\Drive\shell` for folder/drive right-click), with `command` subkeys pointing to `powershell.exe` / `cmd.exe`; the admin entries use `runas` and `runasPowerShell` (`HasLUAShield` icon marker).
 - **Rollback**: delete the script-created verb keys; a pre-existing `runas` verb is exported to `backup_tweaks/ShellRunas_<location>.reg` before first apply and restored faithfully (a deletion sentinel is recorded when it was absent).
 - **Scope**: pairs naturally with item 1 (classic menu), but each entry works independently of it.
 

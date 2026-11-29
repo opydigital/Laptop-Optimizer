@@ -439,7 +439,7 @@ function Invoke-Revert {
     # Remove script-created context-menu verbs and the classic-menu CLSID.
     # A pre-existing 'runas' verb is restored by the .reg import below (exported before first apply).
     foreach ($sub in @('Directory\Background\shell', 'Directory\shell', 'Drive\shell')) {
-        foreach ($verb in @('PowerShellHere', 'CMDHere', 'runas')) {
+        foreach ($verb in @('PowerShellHere', 'CMDHere', 'runas', 'runasPowerShell')) {
             & reg.exe delete "HKCU\Software\Classes\$sub\$verb" /f 2>&1 | Out-Null
         }
     }
@@ -871,6 +871,7 @@ function Apply-ShellContextMenuEntries([string]$ClassesRoot = 'HKCU:\Software\Cl
         $psKey    = Join-Path $shellKey 'PowerShellHere'
         $cmdKey   = Join-Path $shellKey 'CMDHere'
         $admKey   = Join-Path $shellKey 'runas'
+        $psAdmKey = Join-Path $shellKey 'runasPowerShell'
 
         Set-RegValue $psKey '(default)' 'Open PowerShell here' 'String'
         Set-RegValue (Join-Path $psKey 'command') '(default)' "powershell.exe -NoExit -Command `"Set-Location -LiteralPath '$($loc.Param)'`"" 'String'
@@ -892,6 +893,10 @@ function Apply-ShellContextMenuEntries([string]$ClassesRoot = 'HKCU:\Software\Cl
         Set-RegValue $admKey '(default)' 'Open CMD as administrator' 'String'
         Set-RegValue $admKey 'HasLUAShield' '' 'String'
         Set-RegValue (Join-Path $admKey 'command') '(default)' "cmd.exe /s /k pushd `"$($loc.Param)`"" 'String'
+
+        Set-RegValue $psAdmKey '(default)' 'Open PowerShell as administrator' 'String'
+        Set-RegValue $psAdmKey 'HasLUAShield' '' 'String'
+        Set-RegValue (Join-Path $psAdmKey 'command') '(default)' "powershell.exe -NoProfile -WindowStyle Hidden -Command `"Start-Process powershell.exe -Verb RunAs -ArgumentList '-NoExit','-Command','Set-Location -LiteralPath ''$($loc.Param)'''`"" 'String'
     }
 }
 

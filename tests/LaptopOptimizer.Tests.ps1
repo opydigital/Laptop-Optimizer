@@ -143,7 +143,7 @@ Describe 'Context menu tweaks (classic menu + PowerShell/CMD here)' {
         (Get-ItemProperty -Path $key -Name '(default)').'(default)' | Should -Be ''
     }
 
-    It 'Apply-ShellContextMenuEntries creates all three verbs in each location' {
+    It 'Apply-ShellContextMenuEntries creates all four verbs in each location' {
         Apply-ShellContextMenuEntries -ClassesRoot $script:ClassesRoot -BackupPath $script:ShellBackup
         foreach ($sub in @('Directory\Background\shell', 'Directory\shell', 'Drive\shell')) {
             $shellKey = Join-Path $script:ClassesRoot $sub
@@ -151,8 +151,11 @@ Describe 'Context menu tweaks (classic menu + PowerShell/CMD here)' {
             (Get-ItemProperty -Path (Join-Path $shellKey 'CMDHere') -Name '(default)').'(default)' | Should -Be 'Open CMD here'
             (Get-ItemProperty -Path (Join-Path $shellKey 'runas') -Name '(default)').'(default)' | Should -Be 'Open CMD as administrator'
             (Get-ItemProperty -Path (Join-Path $shellKey 'runas') -Name 'HasLUAShield' -ErrorAction SilentlyContinue).HasLUAShield | Should -Be ''
+            (Get-ItemProperty -Path (Join-Path $shellKey 'runasPowerShell') -Name '(default)').'(default)' | Should -Be 'Open PowerShell as administrator'
+            (Get-ItemProperty -Path (Join-Path $shellKey 'runasPowerShell') -Name 'HasLUAShield' -ErrorAction SilentlyContinue).HasLUAShield | Should -Be ''
             (Get-ItemProperty -Path (Join-Path $shellKey 'PowerShellHere\command') -Name '(default)').'(default)' | Should -Match 'powershell\.exe'
             (Get-ItemProperty -Path (Join-Path $shellKey 'CMDHere\command') -Name '(default)').'(default)' | Should -Match 'pushd'
+            (Get-ItemProperty -Path (Join-Path $shellKey 'runasPowerShell\command') -Name '(default)').'(default)' | Should -Match 'Start-Process powershell\.exe -Verb RunAs'
         }
     }
 
@@ -160,8 +163,12 @@ Describe 'Context menu tweaks (classic menu + PowerShell/CMD here)' {
         Apply-ShellContextMenuEntries -ClassesRoot $script:ClassesRoot -BackupPath $script:ShellBackup
         $bg = (Get-ItemProperty -Path (Join-Path $script:ClassesRoot 'Directory\Background\shell\CMDHere\command') -Name '(default)').'(default)'
         $bg | Should -Match '%V'
+        $bgPsAdm = (Get-ItemProperty -Path (Join-Path $script:ClassesRoot 'Directory\Background\shell\runasPowerShell\command') -Name '(default)').'(default)'
+        $bgPsAdm | Should -Match '%V'
         $dir = (Get-ItemProperty -Path (Join-Path $script:ClassesRoot 'Directory\shell\CMDHere\command') -Name '(default)').'(default)'
         $dir | Should -Match '%1'
+        $dirPsAdm = (Get-ItemProperty -Path (Join-Path $script:ClassesRoot 'Directory\shell\runasPowerShell\command') -Name '(default)').'(default)'
+        $dirPsAdm | Should -Match '%1'
     }
 
     It 'Writes a deletion sentinel when no runas verb pre-exists' {
