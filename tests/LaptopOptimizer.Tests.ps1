@@ -189,3 +189,19 @@ Describe 'Context menu tweaks (classic menu + PowerShell/CMD here)' {
         Get-Content -Path $sentinel -Raw | Should -Match '\[-HKCU\\.*\\runas\]'
     }
 }
+
+Describe 'Power setting query & Win32 UWP resolver' {
+    It 'Get-PowerSettingValue reads AC and DC PROCTHROTTLEMAX values' {
+        $ac = Get-PowerSettingValue 'SUB_PROCESSOR' 'PROCTHROTTLEMAX' 'AC'
+        $dc = Get-PowerSettingValue 'SUB_PROCESSOR' 'PROCTHROTTLEMAX' 'DC'
+        $ac | Should -BeGreaterOrEqual 5
+        $ac | Should -BeLessOrEqual 100
+        $dc | Should -BeGreaterOrEqual 5
+        $dc | Should -BeLessOrEqual 100
+    }
+
+    It 'Initialize-Win32FocusType compiles and handles IntPtr::Zero safely' {
+        Initialize-Win32FocusType
+        [Win32Focus]::ResolveUwpChildPid([IntPtr]::Zero, 1234) | Should -Be 1234
+    }
+}

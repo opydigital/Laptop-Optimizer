@@ -269,7 +269,7 @@ function Ensure-RestorePoint {
         # An empty Win32_ShadowStorage only means no association exists yet, not that Restore is disabled
         $sysVolume = (Get-CimInstance Win32_Volume -Filter "DriveLetter='$drive'" -ErrorAction SilentlyContinue).DeviceID
         $hasShadow = @(Get-CimInstance -ClassName Win32_ShadowStorage -ErrorAction SilentlyContinue |
-            Where-Object { $sysVolume -and $_.Volume -eq $sysVolume }).Count -gt 0
+            Where-Object { $sysVolume -and ($_.Volume.DeviceID -eq $sysVolume -or $_.Volume -eq $sysVolume) }).Count -gt 0
 
         if (($rpInterval -eq 0) -or ($null -eq $rpInterval)) {
             Write-Host "  [*] System Restore appears disabled. Enabling on $drive\..." -ForegroundColor Yellow
@@ -337,6 +337,16 @@ function Ensure-RestorePoint {
     }
 }
 
+function Get-PowerSettingValue([string]$SubGroup, [string]$Setting, [ValidateSet('AC','DC')][string]$Mode) {
+    $out = & powercfg.exe /query SCHEME_CURRENT $SubGroup $Setting 2>&1 | Out-String
+    $hexValues = @([regex]::Matches($out, '0x([0-9a-fA-F]{8})') | ForEach-Object { [Convert]::ToInt32($_.Groups[1].Value, 16) })
+    # powercfg /query always lists Current AC Setting Index then Current DC Setting Index last (OS-language independent)
+    if ($hexValues.Count -ge 2) {
+        return $(if ($Mode -eq 'AC') { $hexValues[$hexValues.Count - 2] } else { $hexValues[$hexValues.Count - 1] })
+    }
+    return $null
+}
+
 function Backup-OriginalState {
     if (-not (Test-Path $BackupDir)) { New-Item -Path $BackupDir -ItemType Directory -Force | Out-Null }
 
@@ -386,6 +396,9 @@ function Backup-OriginalState {
             LocationConsent           = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location' -Name 'Value' -ErrorAction SilentlyContinue).Value
             MapsAutoUpdate            = (Get-ItemProperty 'HKLM:\SYSTEM\Maps' -Name 'AutoUpdateEnabled' -ErrorAction SilentlyContinue).AutoUpdateEnabled
             CopilotAutoStartState     = (Get-ItemProperty $copilotKey -Name 'State' -ErrorAction SilentlyContinue).State
+            PowerProcThrottleMaxDC    = (Get-PowerSettingValue 'SUB_PROCESSOR' 'PROCTHROTTLEMAX' 'DC')
+            PowerPcieAspmAC           = (Get-PowerSettingValue 'SUB_PCIEXPRESS' 'ASPM' 'AC')
+            PowerUsbSuspendAC         = (Get-PowerSettingValue 'SUB_USB' 'USBSELECTIVESUSPEND' 'AC')
             Ethernet                  = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue |
                 Where-Object { $_.MediaType -match '802\.3' -and $_.Name -notmatch 'Wi-Fi|Wireless|Bluetooth' } |
                 ForEach-Object {
@@ -526,17 +539,23 @@ function Invoke-Revert {
     & fsutil.exe behavior set disable8dot3 2 2>&1 | Out-Null
     & fsutil.exe behavior set memoryusage 1 2>&1 | Out-Null
 
-    # Restore the exact original power plan when backed up; otherwise fall back to safe defaults
+    # Restore the original power plan & AC/DC indices (powercfg /import cannot overwrite an existing built-in GUID)
     $planFile     = Join-Path $BackupDir 'power_plan.pow'
     $planGuidFile = Join-Path $BackupDir 'power_plan.guid'
+    $imported     = $false
     if ((Test-Path $planFile) -and (Test-Path $planGuidFile)) {
         $planGuid = (Get-Content -Path $planGuidFile -Raw).Trim()
         & powercfg.exe /import $planFile $planGuid 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) { $imported = $true }
         & powercfg.exe /setactive $planGuid 2>&1 | Out-Null
-    } else {
-        & powercfg.exe /setdcvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX 100 2>&1 | Out-Null
-        & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 1 2>&1 | Out-Null
-        & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_USB USBSELECTIVESUSPEND 1 2>&1 | Out-Null
+    }
+    if (-not $imported) {
+        $dcThrottle = if ($orig -and $null -ne $orig.PowerProcThrottleMaxDC) { $orig.PowerProcThrottleMaxDC } else { 100 }
+        $acAspm     = if ($orig -and $null -ne $orig.PowerPcieAspmAC)        { $orig.PowerPcieAspmAC }        else { 1 }
+        $acUsb      = if ($orig -and $null -ne $orig.PowerUsbSuspendAC)      { $orig.PowerUsbSuspendAC }      else { 1 }
+        & powercfg.exe /setdcvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX $dcThrottle 2>&1 | Out-Null
+        & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM $acAspm 2>&1 | Out-Null
+        & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_USB USBSELECTIVESUSPEND $acUsb 2>&1 | Out-Null
         & powercfg.exe /setactive SCHEME_CURRENT 2>&1 | Out-Null
     }
 
@@ -885,8 +904,8 @@ function Invoke-DebloatWizard([switch]$Auto, [switch]$Productivity) {
         Write-Host "  [1] " -ForegroundColor Green -NoNewline
         Write-Host "Productivity Debloat (Lightweight — recommended for daily use)" -ForegroundColor White
         Write-Host "      Applies only Telemetry, Location, Consumer Features, Bing Search," -ForegroundColor Gray
-        Write-Host "      Widgets & AppX bloatware removal. Keeps Copilot/AI, Edge policies," -ForegroundColor Gray
-        Write-Host "      Activity History, UI tweaks & mouse settings untouched." -ForegroundColor Gray
+        Write-Host "      Widgets & AppX bloatware removal (+ classic context menu). Keeps" -ForegroundColor Gray
+        Write-Host "      Copilot/AI, Edge policies, Activity History, Explorer QoL & mouse untouched." -ForegroundColor Gray
         Write-Host ""
         Write-Host "  [2] " -ForegroundColor Cyan -NoNewline
         Write-Host "Automatic Debloat (Applies all 10 safe tweaks)" -ForegroundColor White
@@ -920,15 +939,17 @@ function Invoke-DebloatWizard([switch]$Auto, [switch]$Productivity) {
     }
     Backup-OriginalState
 
+    $applied = @()
+
     # Context menu tweaks are applied in every optimization option (per-user, impersonal verbs, reversible)
     Apply-ClassicContextMenu
     Apply-ShellContextMenuEntries
+    $applied += 'ContextMenu'
     Write-Host "  [OK] Classic context menu + Open PowerShell/CMD here entries applied." -ForegroundColor Green
 
     Write-Host ""
     Write-Section $(if ($autoMode) { "AUTOMATIC DEBLOAT" } elseif ($prodMode) { "PRODUCTIVITY DEBLOAT (LIGHTWEIGHT)" } else { "CUSTOM DEBLOAT SELECTION" })
 
-    $applied = @()
     $totalSteps = if ($autoMode) { 10 } elseif ($prodMode) { 6 } else { 11 }
     $stepNum = 0
     # Productivity profile: lightweight everyday set (Telemetry, Location, Consumer, Bing, Widgets, AppX)
@@ -1320,18 +1341,39 @@ function Invoke-Report {
     Write-Host "  [OK] Report saved to: $reportPath" -ForegroundColor Green
 }
 
-function Start-PriorityLoop {
+function Initialize-Win32FocusType {
     if (-not ('Win32Focus' -as [type])) {
         Add-Type @"
 using System;
 using System.Runtime.InteropServices;
 public class Win32Focus {
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
     [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int pquns);
+
+    public static uint ResolveUwpChildPid(IntPtr parentHwnd, uint hostPid) {
+        if (parentHwnd == IntPtr.Zero) return hostPid;
+        uint found = hostPid;
+        EnumChildWindows(parentHwnd, (childHwnd, lParam) => {
+            uint pid = 0;
+            GetWindowThreadProcessId(childHwnd, out pid);
+            if (pid > 4 && pid != hostPid) {
+                found = pid;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
 }
 "@
     }
+}
+
+function Start-PriorityLoop {
+    Initialize-Win32FocusType
     $protected = Get-ExcludedProcesses
     $antiCheatWatch = @(
         'vgc','EasyAntiCheat','EasyAntiCheat_EOS','BEService','BEDaisy',
@@ -1366,22 +1408,21 @@ public class Win32Focus {
             [uint32]$fgPid = 0
             [void][Win32Focus]::GetWindowThreadProcessId($hwnd, [ref]$fgPid)
 
-            if ($fgPid -gt 4 -and $fgPid -ne $lastPid) {
-                # UWP foreground apps belong to ApplicationFrameHost; boost the real child process instead
+            if ($fgPid -gt 4) {
+                # UWP foreground apps are hosted inside ApplicationFrameHost windows; resolve real child window PID
                 $targetPid = $fgPid
                 try {
                     $fgProc = Get-Process -Id $fgPid -ErrorAction Stop
                     if ($fgProc.ProcessName -eq 'ApplicationFrameHost') {
-                        $cached = $uwpCache[$fgPid]
+                        $hwndKey = $hwnd.ToInt64()
+                        $cached  = $uwpCache[$hwndKey]
                         if ($cached -and (Get-Process -Id $cached -ErrorAction SilentlyContinue)) {
                             $targetPid = $cached
                         } else {
-                            $child = Get-CimInstance Win32_Process -Filter "ParentProcessId=$fgPid" -ErrorAction SilentlyContinue |
-                                Where-Object { $_.Name -ne 'ApplicationFrameHost.exe' } |
-                                Select-Object -First 1
-                            if ($child) {
-                                $targetPid = [uint32]$child.ProcessId
-                                $uwpCache[$fgPid] = $targetPid
+                            $resolved = [Win32Focus]::ResolveUwpChildPid($hwnd, $fgPid)
+                            if ($resolved -gt 4 -and $resolved -ne $fgPid) {
+                                $targetPid = $resolved
+                                $uwpCache[$hwndKey] = $targetPid
                             }
                         }
                     }
